@@ -1,0 +1,29 @@
+[package]
+name = "contreforts-config-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "HTTP API over the contreforts configuration graph"
+
+[dependencies]
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+oxigraph = { workspace = true }
+
+contreforts-core = { workspace = true }
+contreforts-kg = { workspace = true }
+
+[[bin]]
+name = "contreforts-config-api"
+path = "src/main.rs"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

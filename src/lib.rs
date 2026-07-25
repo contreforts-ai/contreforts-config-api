@@ -1,0 +1,134 @@
+//! HTTP API over the contreforts **configuration graph**.
+//!
+//! `contreforts-kg` stores companies, connectors, vector stores, knowledge
+//! bases, agents and SPARQL templates in the `erpd:graph/config` named graph.
+//! This crate puts a REST surface on that — the read/write plumbing (a write
+//! actor, a throttled read path, an event bus) plus the routes — so a product
+//! doesn't reimplement it to let operators edit configuration.
+//!
+//! It is deliberately *only* configuration. Nothing here syncs, reconciles,
+//! embeds or retrieves; there are no connector-crate dependencies, so the
+//! binary stays small and the crate compiles without pulling in every adapter.
+//!
+//! # Embedding it
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//! use contreforts_config_api::{AppState, ConfigService, build_router, spawn_writer};
+//! use contreforts_config_api::service::DEFAULT_READ_CONCURRENCY;
+//! use contreforts_kg::GraphStore;
+//!
+//! # async fn wire() -> anyhow::Result<()> {
+//! let store = Arc::new(GraphStore::open("./graph_store")?);
+//! let (event_tx, _rx) = tokio::sync::broadcast::channel(256);
+//! let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 128);
+//! let service = Arc::new(ConfigService::new(
+//!     store,
+//!     command_tx,
+//!     event_tx,
+//!     DEFAULT_READ_CONCURRENCY,
+//! ));
+//! let router = build_router(AppState::new(service));
+//! # let _ = router;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Or run it standalone with [`server::run`] / the `contreforts-config-api`
+//! binary.
+
+pub mod dto;
+pub mod error;
+pub mod events;
+pub mod routes;
+pub mod server;
+pub mod service;
+pub mod state;
+pub mod worker;
+
+pub use error::ApiError;
+pub use events::ConfigEvent;
+pub use server::{ApiServerConfig, run as run_config_api};
+pub use service::ConfigService;
+pub use state::AppState;
+pub use worker::{WriteCommand, spawn_writer};
+
+use axum::Router;
+use tower_http::cors::{Any, CorsLayer};
+
+/// Build the full `/api/v1` router with the given application state.
+///
+/// Mounted paths:
+///
+/// | method | path |
+/// |---|---|
+/// | GET | `/healthz`, `/readyz` |
+/// | GET POST | `/companies` |
+/// | GET PUT DELETE | `/companies/{slug}` |
+/// | GET POST | `/companies/{slug}/connectors` |
+/// | GET DELETE | `/companies/{slug}/connectors/{connector}` (`?label=`) |
+/// | GET PUT DELETE | `/companies/{slug}/connectors/{connector}/{label}/mappings` |
+/// | GET | `/companies/{slug}/connectors/{connector}/{label}/mappings/resolve` |
+/// | GET POST | `/companies/{slug}/vector-stores` |
+/// | GET DELETE | `/companies/{slug}/vector-stores/{label}` |
+/// | GET POST | `/companies/{slug}/knowledge-bases` |
+/// | GET DELETE | `/companies/{slug}/knowledge-bases/{label}` |
+/// | GET POST | `/companies/{slug}/agents/{matrix,smtp}` |
+/// | GET DELETE | `/companies/{slug}/agents/{matrix,smtp}/{label}` |
+/// | GET POST | `/companies/{slug}/agent-defs` |
+/// | GET DELETE | `/companies/{slug}/agent-defs/{label}` |
+/// | GET POST | `/companies/{slug}/sparql-templates` |
+/// | GET DELETE | `/companies/{slug}/sparql-templates/{label}` |
+/// | POST | `/companies/{slug}/sparql-templates/ensure-defaults` |
+/// | POST | `/graph/sparql/query`, `/graph/sparql/update` |
+///
+/// CORS comes from `WEBUI_ORIGIN` when set (comma-separated allow-list),
+/// otherwise `Any`.
+pub fn build_router(state: AppState) -> Router {
+    let api = Router::new()
+        .merge(routes::health::routes())
+        .merge(routes::companies::routes())
+        .merge(routes::connectors::routes())
+        .merge(routes::mappings::routes())
+        .merge(routes::vector_stores::routes())
+        .merge(routes::knowledge_bases::routes())
+        .merge(routes::agents::routes())
+        .merge(routes::agent_defs::routes())
+        .merge(routes::sparql_templates::routes())
+        .merge(routes::graph::routes())
+        .with_state(state);
+
+    Router::new().nest("/api/v1", api).layer(cors_layer())
+}
+
+fn cors_layer() -> CorsLayer {
+    use axum::http::{HeaderValue, Method};
+
+    let base = CorsLayer::new()
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers(Any);
+
+    match std::env::var("WEBUI_ORIGIN") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let origins: Vec<HeaderValue> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter_map(|o| HeaderValue::from_str(o).ok())
+                .collect();
+            if origins.is_empty() {
+                base.allow_origin(Any)
+            } else {
+                base.allow_origin(origins)
+            }
+        }
+        _ => base.allow_origin(Any),
+    }
+}
