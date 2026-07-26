@@ -3,7 +3,7 @@
 //! The typed routes cover the config graph's shape; this is the escape hatch
 //! for reading it as RDF — which is what the config-graph explorer in the web
 //! UI does. `update` is deliberately unrestricted: it can write outside
-//! `erpd:graph/config`, so a deployment that exposes this API beyond an
+//! `cfdata:graph/config`, so a deployment that exposes this API beyond an
 //! operator audience should gate it at the reverse proxy.
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
