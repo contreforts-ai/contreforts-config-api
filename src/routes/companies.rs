@@ -36,7 +36,7 @@ async fn create(
     if slug.is_empty() {
         return Err(ApiError::BadRequest("slug must not be empty".into()));
     }
-    // The slug lands in an IRI (`erpd:company/{slug}`); anything that would
+    // The slug lands in an IRI (`cfdata:company/{slug}`); anything that would
     // need escaping there is rejected at the edge rather than producing a
     // company that can be created but not addressed.
     if !slug

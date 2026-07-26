@@ -18,8 +18,8 @@ async fn typed_writes_are_visible_to_sparql() {
         "/api/v1/graph/sparql/query",
         Some(json!({
             "query": "SELECT ?slug WHERE { \
-                        GRAPH <https://erp-data.ds-labs.org/graph/config> { \
-                          ?c <https://erp.deepthought.solutions/ontology#slug> ?slug } }"
+                        GRAPH <https://contreforts.ds-labs.org/data/graph/config> { \
+                          ?c <https://contreforts.ds-labs.org/ontologies/core#slug> ?slug } }"
         })),
     )
     .await;

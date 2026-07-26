@@ -3,7 +3,7 @@
 HTTP API over the contreforts **configuration graph**.
 
 `contreforts-kg` keeps companies, connectors, vector stores, knowledge bases,
-agents and SPARQL templates in the `erpd:graph/config` named graph. This crate
+agents and SPARQL templates in the `cfdata:graph/config` named graph. This crate
 puts a REST surface on that graph, plus the read/write plumbing every consumer
 would otherwise rebuild: a single-writer actor, a throttled read path and an
 event bus.
@@ -146,7 +146,7 @@ router alongside its routes; nothing here assumes it owns the process.
 
 ## A note on `/graph/sparql/update`
 
-It is unrestricted: it can write outside `erpd:graph/config`. That is
+It is unrestricted: it can write outside `cfdata:graph/config`. That is
 deliberate — it is the escape hatch the config-graph explorer uses — but a
 deployment exposing this API beyond an operator audience should gate it at the
 reverse proxy.

@@ -1,7 +1,7 @@
 //! HTTP API over the contreforts **configuration graph**.
 //!
 //! `contreforts-kg` stores companies, connectors, vector stores, knowledge
-//! bases, agents and SPARQL templates in the `erpd:graph/config` named graph.
+//! bases, agents and SPARQL templates in the `cfdata:graph/config` named graph.
 //! This crate puts a REST surface on that — the read/write plumbing (a write
 //! actor, a throttled read path, an event bus) plus the routes — so a product
 //! doesn't reimplement it to let operators edit configuration.
