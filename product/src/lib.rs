@@ -1,0 +1,159 @@
+//! # contreforts-product
+//!
+//! The build-time product graph: a truthful statement of what this binary
+//! actually contains, assembled from the enabled connectors' own
+//! declarations (contreforts/contreforts-config-api#4, phase C item C3 of
+//! the bootstrap epic, contreforts/contreforts-workspace#20).
+//!
+//! Connectors describe themselves in Turtle
+//! (contreforts-connector-forgejo#9 is the only one that does today), and
+//! `contreforts-declaration` (contreforts-core#14) defines what a valid
+//! self-description *is*. This crate is the aggregator: its `build.rs`
+//! collects every enabled connector's declaration, validates each one,
+//! rejects two connectors that mint the same term, and unions the rest
+//! into one product graph -- see `src/assemble.rs` for the full design
+//! writeup (it is compiled both into `build.rs` and into this library, so
+//! this crate's own tests exercise the exact code the build ran).
+//!
+//! ## This nesting is provisional
+//!
+//! `contreforts-product` is a separate crate, but it currently lives
+//! *nested inside* `contreforts-config-api`, at `product/` -- the
+//! workspace member path is `crates/contreforts-config-api/product`.
+//! Every other crate in this org is one-crate-per-repo; this one breaks
+//! that deliberately, for the same reason `contreforts-declaration` does
+//! (`crates/contreforts-core/declaration`, contreforts-core#14): it avoids
+//! standing up a new repository before the mechanism has proven itself.
+//! It is expected to be replaced by, or extended into, its own repository
+//! once phase C is complete and the shape of this crate has stopped
+//! moving -- do not mistake this nesting for a considered end state.
+//!
+//! Two things are true so that promotion is a `git mv` plus one
+//! `Cargo.toml` line, not a rewrite:
+//!   - This crate does not depend on `contreforts-config-api` in any way,
+//!     and uses nothing it exports. `contreforts-config-api`'s own
+//!     manifest only gains `exclude = ["product"]`.
+//!   - Nothing about this crate's own manifest assumes it is a member of
+//!     the outer `contreforts-workspace` superproject it happens to sit
+//!     inside today (see `Cargo.toml`'s dependency comments -- no
+//!     `{ workspace = true }` anywhere).
+//!
+//! See contreforts/contreforts-config-api#4 for the full design
+//! discussion.
+//!
+//! ## Why not `contreforts-kg` or `contreforts-config-api` itself
+//!
+//! `contreforts-kg` cannot host this: `contreforts-connector-stalwart`
+//! already depends on `contreforts-kg`, so `contreforts-kg` depending on
+//! the connectors (to read their declarations) would be a cycle. `kg`
+//! cannot generate the product graph -- it can only receive it as data,
+//! which is exactly [`PRODUCT_GRAPH_TTL`]'s shape below: a plain
+//! `&'static str`, zero dependency on this crate or any connector.
+//!
+//! `contreforts-config-api` itself does need the product graph (it is the
+//! composition root), but so does `dslabs/erp-sync`, which must not
+//! depend on a web server just to learn which connectors were compiled
+//! in. Hence a separate crate.
+//!
+//! ## What is explicitly out of scope here
+//!
+//! No load-time connector registry (instantiating a connector from its
+//! declared kind is C5, a separate concern from describing what exists).
+//! No loading into the config store (C4). No SHACL validation of config
+//! *instances*, as opposed to declarations (C6). No Turtle-to-Rust struct
+//! codegen (still deliberately unbuilt -- nothing consumes generated
+//! structs until `contreforts-kg` is generalised in phase D). No change to
+//! any connector, and none to `contreforts-config-api` beyond
+//! `exclude = ["product"]`.
+
+// `assemble` is the shared-source module `build.rs` also compiles (see its
+// own doc comment): `build.rs` is the real, non-test caller of most of
+// what lives there (`assemble::run`, `assemble::render_generated_rs`,
+// `Contributor`, `FeatureInput`, ...). This library target only
+// re-exports `AssembleError` and surfaces the *result* of that call as
+// the generated consts below -- it never calls `assemble::run` itself
+// outside of `#[cfg(test)]`. That is by design (see this crate's own
+// tests in `src/assemble.rs`, which exercise the rest directly), not
+// dead code -- hence the blanket allow, scoped to this one module rather
+// than silencing the lint crate-wide.
+#[allow(dead_code)]
+mod assemble;
+
+pub use assemble::AssembleError;
+
+/// Part 4's minimal runtime API: one connector that contributed to
+/// [`PRODUCT_GRAPH_TTL`]. Deliberately just three `&'static str`-shaped
+/// fields, not a registry entry -- `contreforts-kg` cannot depend on this
+/// crate or on the connectors, so it can only ever receive data like this,
+/// and the config API's own need (joining a config instance's `rdf:type`
+/// against its declaration, D5) does not require more than this either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContributorInfo {
+    /// The connector crate's package name, e.g.
+    /// `"contreforts-connector-forgejo"`.
+    pub crate_name: &'static str,
+    /// Short connector kind, e.g. `"forgejo"` -- matches the `kind` string
+    /// already used elsewhere in this workspace
+    /// (`contreforts-kg`'s `config_graph.rs::connector_type()`).
+    pub kind: &'static str,
+    /// `contreforts:category`'s value off the connector's own node shape,
+    /// e.g. `Some("git-forge")`.
+    pub category: Option<&'static str>,
+}
+
+// Generated by build.rs from the validated, collision-checked union of
+// every enabled connector's declaration (see src/assemble.rs and
+// build.rs). Provides:
+//   - `pub const PRODUCT_GRAPH_TTL: &str`
+//   - `pub const PRODUCT_GRAPH_TRIPLE_COUNT: usize`
+//   - `pub const CONTRIBUTORS: &[ContributorInfo]`
+//
+// With every connector feature off (this crate's default), the graph is
+// empty and these are `""`, `0`, `&[]` -- correct, not a build failure:
+// see build.rs and src/assemble.rs's completeness lints for why an
+// *enabled* feature contributing nothing is treated differently.
+include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn product_graph_ttl_and_contributors_agree_on_emptiness() {
+        // Whatever this build's feature set was, the two must agree: an
+        // empty manifest implies an empty (or at least connector-free)
+        // graph, and a non-empty manifest implies a non-empty graph.
+        // Regardless of features, this must never panic just from being
+        // referenced -- the generated consts must always exist.
+        assert_eq!(CONTRIBUTORS.is_empty(), PRODUCT_GRAPH_TRIPLE_COUNT == 0);
+        if CONTRIBUTORS.is_empty() {
+            assert_eq!(PRODUCT_GRAPH_TTL.trim(), "");
+        }
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    // `PRODUCT_GRAPH_TRIPLE_COUNT` is a `build.rs`-generated `const`, so
+    // clippy's constant folder can see straight through `> 0` at lint
+    // time and calls it pointless -- but the whole point of this test is
+    // to prove that `build.rs` actually generated a non-trivial value
+    // when the feature is enabled, so asserting on it is exactly the
+    // intent, not a mistake.
+    #[allow(clippy::assertions_on_constants)]
+    fn forgejo_feature_on_contributes_to_the_product_graph() {
+        assert!(
+            CONTRIBUTORS
+                .iter()
+                .any(|c| c.crate_name == "contreforts-connector-forgejo"),
+            "with the forgejo feature enabled, contreforts-connector-forgejo must appear \
+             in CONTRIBUTORS; got: {CONTRIBUTORS:?}"
+        );
+        let forgejo = CONTRIBUTORS
+            .iter()
+            .find(|c| c.kind == "forgejo")
+            .expect("forgejo contributor present");
+        assert_eq!(forgejo.category, Some("git-forge"));
+        assert!(PRODUCT_GRAPH_TRIPLE_COUNT > 0);
+        assert!(PRODUCT_GRAPH_TTL.contains("forgejo"));
+    }
+}

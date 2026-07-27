@@ -1,0 +1,45 @@
+[package]
+name = "contreforts-product"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Deepthought Solutions"]
+description = "Build-time product graph assembled from the enabled connectors' declarations"
+build = "build.rs"
+# Nested provisionally inside contreforts-config-api -- see README.md and
+# the crate-level doc comment in src/lib.rs. contreforts/contreforts-config-api#4.
+
+[features]
+default = []
+# One feature per connector that publishes a declaration today. Only
+# contreforts-connector-forgejo has a `links` key and a `build.rs`
+# (contreforts-connector-forgejo#9) -- do not add a feature for a
+# connector that cannot yet contribute one: a feature that silently
+# contributes nothing is exactly the untruthfulness this crate exists to
+# prevent (contreforts/contreforts-config-api#4).
+forgejo = ["dep:contreforts-connector-forgejo"]
+
+[dependencies]
+# Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
+# entry: `DEP_CONTREFORTS_CONNECTOR_FORGEJO_TTL_PATH` propagation to
+# *this* crate's own build.rs rides the ordinary dependency edge, not a
+# build-dependency one (contreforts/contreforts-workspace#22, confirmed
+# again empirically against contreforts-connector-forgejo#9). See
+# build.rs's own doc comment for the mechanism.
+contreforts-connector-forgejo = { path = "../../contreforts-connector-forgejo", optional = true }
+# src/assemble.rs is compiled twice -- once into build.rs, once into this
+# library (the shared-source pattern; see src/assemble.rs's own doc
+# comment) -- and it calls contreforts_declaration::validate() either way,
+# so this needs to be an ordinary dependency here too, in addition to
+# [build-dependencies] below.
+contreforts-declaration = { path = "../../contreforts-core/declaration" }
+oxigraph = "0.5"
+
+# Deliberately NOT `{ workspace = true }` anywhere in this file, matching
+# contreforts-declaration's own precedent: this crate's manifest must
+# stand on its own even outside the outer contreforts-workspace
+# superproject it happens to be nested in today (see src/lib.rs).
+
+[build-dependencies]
+contreforts-declaration = { path = "../../contreforts-core/declaration" }
+oxigraph = "0.5"
