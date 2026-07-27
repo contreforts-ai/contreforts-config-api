@@ -57,14 +57,17 @@
 //!
 //! ## What is explicitly out of scope here
 //!
-//! No load-time connector registry (instantiating a connector from its
-//! declared kind is C5, a separate concern from describing what exists).
 //! No loading into the config store (C4). No SHACL validation of config
-//! *instances*, as opposed to declarations (C6). No Turtle-to-Rust struct
-//! codegen (still deliberately unbuilt -- nothing consumes generated
-//! structs until `contreforts-kg` is generalised in phase D). No change to
-//! any connector, and none to `contreforts-config-api` beyond
-//! `exclude = ["product"]`.
+//! *instances*, as opposed to declarations (C6, though see `registry`'s own
+//! doc comment for the end-to-end test that exercises C6's
+//! `contreforts_kg::ConnectorValidator` against this crate's real product
+//! graph). No Turtle-to-Rust struct codegen (still deliberately unbuilt --
+//! nothing consumes generated structs until `contreforts-kg` is generalised
+//! in phase D). No change to any connector, and none to
+//! `contreforts-config-api` beyond `exclude = ["product"]`.
+//!
+//! C5 -- instantiating a connector from its declared kind -- **is** in
+//! scope: see the `registry` module (contreforts/contreforts-config-api#6).
 
 // `assemble` is the shared-source module `build.rs` also compiles (see its
 // own doc comment): `build.rs` is the real, non-test caller of most of
@@ -78,8 +81,10 @@
 // than silencing the lint crate-wide.
 #[allow(dead_code)]
 mod assemble;
+mod registry;
 
 pub use assemble::AssembleError;
+pub use registry::{BuildError, NoSuchKind, RegistryError, build, registered_kinds};
 
 /// Part 4's minimal runtime API: one connector that contributed to
 /// [`PRODUCT_GRAPH_TTL`]. Deliberately just three `&'static str`-shaped
