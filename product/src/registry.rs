@@ -179,11 +179,15 @@ fn build_forgejo(
 /// parameters purely so tests can supply synthetic tables instead -- see design note
 /// 2 above.
 fn real_builders() -> Vec<(&'static str, BuildFn)> {
-    #[allow(unused_mut)] // unused when built with every connector feature off
-    let mut v: Vec<(&'static str, BuildFn)> = Vec::new();
-    #[cfg(feature = "forgejo")]
-    v.push(("forgejo", build_forgejo as BuildFn));
-    v
+    // One `#[cfg]`-gated element per connector. A `vec![]` literal rather than
+    // `Vec::new()` + `push`: the attribute applies to the element itself, so the
+    // list stays a list (clippy::vec_init_then_push flags the push form, and it
+    // is right -- this reads as the table it is), and with every feature off it
+    // is simply empty, with no `#[allow(unused_mut)]` needed to say so.
+    vec![
+        #[cfg(feature = "forgejo")]
+        ("forgejo", build_forgejo as BuildFn),
+    ]
 }
 
 /// The three distinguishable "no such kind" situations -- see this module's design
