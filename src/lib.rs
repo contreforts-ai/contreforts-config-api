@@ -14,19 +14,23 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use contreforts_config_api::{AppState, ConfigService, build_router, spawn_writer};
+//! use contreforts_config_api::{AppState, ConfigService, build_connector_validator, build_router, spawn_writer};
 //! use contreforts_config_api::service::DEFAULT_READ_CONCURRENCY;
 //! use contreforts_kg::GraphStore;
 //!
 //! # async fn wire() -> anyhow::Result<()> {
 //! let store = Arc::new(GraphStore::open("./graph_store")?);
 //! let (event_tx, _rx) = tokio::sync::broadcast::channel(256);
-//! let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 128);
+//! // contreforts-config-api#13: built once, from the compiled-in product graph, and held for
+//! // the process's lifetime -- handed to both the write actor and every read, never rebuilt.
+//! let validator = Arc::new(build_connector_validator()?);
+//! let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 128, Arc::clone(&validator));
 //! let service = Arc::new(ConfigService::new(
 //!     store,
 //!     command_tx,
 //!     event_tx,
 //!     DEFAULT_READ_CONCURRENCY,
+//!     validator,
 //! ));
 //! let router = build_router(AppState::new(service));
 //! # let _ = router;
@@ -44,6 +48,7 @@ pub mod routes;
 pub mod server;
 pub mod service;
 pub mod state;
+pub mod validator;
 pub mod worker;
 
 pub use error::ApiError;
@@ -51,6 +56,7 @@ pub use events::ConfigEvent;
 pub use server::{ApiServerConfig, run as run_config_api};
 pub use service::ConfigService;
 pub use state::AppState;
+pub use validator::build_connector_validator;
 pub use worker::{WriteCommand, spawn_writer};
 
 use axum::Router;

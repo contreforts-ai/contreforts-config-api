@@ -40,6 +40,15 @@ impl ApiError {
             // Unparseable SPARQL is the caller's typo, on both the query and
             // the update route.
             Self::Graph(contreforts_kg::GraphError::SparqlSyntax(_)) => StatusCode::BAD_REQUEST,
+            // contreforts-config-api#13: a connector write that violates its declared SHACL
+            // shape is the client's fault -- the payload was malformed -- not a server fault.
+            // Before this arm existed, `ConnectorValidation` fell through to the catch-all
+            // below and came back as a 500, which is exactly backwards: the message already
+            // names the violating field(s) (`ConnectorViolation`'s `Display`), so the client
+            // gets a precise, actionable 4xx instead.
+            Self::Graph(contreforts_kg::GraphError::ConnectorValidation(_)) => {
+                StatusCode::BAD_REQUEST
+            }
             Self::Graph(_) | Self::SparqlUpdate(_) | Self::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

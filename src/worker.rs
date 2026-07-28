@@ -17,8 +17,8 @@ use tracing::{debug, error};
 use contreforts_kg::config_graph::SparqlTemplateConfig;
 use contreforts_kg::namespaces;
 use contreforts_kg::{
-    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, GraphError, GraphStore,
-    KnowledgeBaseConfig,
+    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, ConnectorValidator, GraphError,
+    GraphStore, KnowledgeBaseConfig,
 };
 
 use crate::events::ConfigEvent;
@@ -110,18 +110,28 @@ pub enum WriteCommand {
 ///
 /// The channel buffer is intentionally bounded so producers feel back-pressure
 /// when the store can't keep up.
+///
+/// `validator` (contreforts-config-api#13) is built once by the caller -- typically at process
+/// startup, see [`crate::validator::build_connector_validator`] -- and held here for the
+/// actor's whole lifetime via one `Arc` clone captured by the spawned task, *outside* the
+/// `while let Some(cmd) = rx.recv().await` loop below: every command reuses the same
+/// [`ConnectorValidator`], never a fresh one per write.
 pub fn spawn_writer(
     store: Arc<GraphStore>,
     event_tx: broadcast::Sender<ConfigEvent>,
     buffer: usize,
+    validator: Arc<ConnectorValidator>,
 ) -> mpsc::Sender<WriteCommand> {
     let (tx, mut rx) = mpsc::channel::<WriteCommand>(buffer.max(1));
     tokio::spawn(async move {
         while let Some(cmd) = rx.recv().await {
             let store = Arc::clone(&store);
             let event_tx = event_tx.clone();
+            let validator = Arc::clone(&validator);
             // Store writes are blocking; isolate them from the async runtime.
-            if let Err(e) = task::spawn_blocking(move || handle(&store, &event_tx, cmd)).await {
+            if let Err(e) =
+                task::spawn_blocking(move || handle(&store, &event_tx, cmd, &validator)).await
+            {
                 error!(error = %e, "write-actor blocking task panicked");
             }
         }
@@ -148,8 +158,17 @@ fn settle<T, F>(
     }
 }
 
-fn handle(store: &GraphStore, event_tx: &broadcast::Sender<ConfigEvent>, cmd: WriteCommand) {
-    let cfg = ConfigGraph::new(store);
+fn handle(
+    store: &GraphStore,
+    event_tx: &broadcast::Sender<ConfigEvent>,
+    cmd: WriteCommand,
+    validator: &ConnectorValidator,
+) {
+    // contreforts-config-api#13: this was `ConfigGraph::new(store)` -- every connector write
+    // this API performed bypassed C6's SHACL validation entirely, no matter how much of it was
+    // built and tested elsewhere. `with_validator` is the one-line fix; everything else in this
+    // module is unchanged.
+    let cfg = ConfigGraph::with_validator(store, validator);
     match cmd {
         WriteCommand::AddCompany { config, respond } => {
             let slug = config.slug.clone();
@@ -356,5 +375,128 @@ fn set_connector(
         ConnectorConfig::VectorStore(c) => cfg.set_vector_store_connector(slug, c),
         ConnectorConfig::Stalwart(c) => cfg.set_stalwart_connector(slug, c),
         ConnectorConfig::Visio(c) => cfg.set_visio_connector(slug, c),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contreforts_kg::{
+        CompanyConfig, ConnectorConfig, ForgejoConnectorConfig, PennylaneConnectorConfig,
+    };
+
+    /// A declaration for exactly one connector kind (forgejo) -- enough to put `write_connector`
+    /// into case 1 (declared, SHACL-checked) for forgejo and case 2 (undeclared, counted but
+    /// unchecked) for every other kind, including pennylane, used below.
+    const ONE_KIND_DECLARED_TTL: &str = r#"
+        @prefix sh:     <http://www.w3.org/ns/shacl#> .
+        @prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+        @prefix forgejo: <https://contreforts.ds-labs.org/ontologies/forgejo#> .
+
+        forgejo:ForgejoConnectorShape a sh:NodeShape ;
+            sh:targetClass forgejo:ForgejoConnector ;
+            sh:property [
+                sh:path forgejo:label ;
+                sh:datatype xsd:string ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path forgejo:instanceUrl ;
+                sh:datatype xsd:string ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] ;
+            sh:property [
+                sh:path forgejo:token ;
+                sh:datatype xsd:string ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+            ] .
+    "#;
+
+    /// Proof that [`spawn_writer`] builds the validator's shapes exactly once and threads the
+    /// *same* instance through every write, rather than reconstructing one per command
+    /// (contreforts-config-api#13, Part 2). `ConnectorValidator`'s write counters
+    /// (`validated_write_count`/`unvalidated_write_count`) are cumulative on `self`: if `handle`
+    /// ever went back to building a fresh, uncounted validator per write (e.g. reverting to
+    /// `ConfigGraph::new`, which is exactly the regression this issue exists to prevent), the
+    /// counts on *this* externally-held `Arc` would stay at zero no matter how many commands
+    /// went through, because nothing would ever touch it -- the only way these counts land on
+    /// this instance is if `handle` used the very `Arc` `spawn_writer` was given, every time.
+    #[tokio::test]
+    async fn validator_is_shared_across_writes_not_rebuilt_per_write() {
+        let store = Arc::new(GraphStore::in_memory().expect("in-memory store opens"));
+        let (event_tx, _events) = broadcast::channel(16);
+        let validator = Arc::new(
+            ConnectorValidator::new(
+                ONE_KIND_DECLARED_TTL,
+                &contreforts_kg::all_connector_kinds(),
+            )
+            .expect("fixture shapes are valid"),
+        );
+        let command_tx = spawn_writer(
+            Arc::clone(&store),
+            event_tx.clone(),
+            8,
+            Arc::clone(&validator),
+        );
+
+        let (tx, rx) = oneshot::channel();
+        command_tx
+            .send(WriteCommand::AddCompany {
+                config: CompanyConfig {
+                    slug: "acme".into(),
+                    name: "Acme".into(),
+                },
+                respond: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap().expect("add company succeeds");
+
+        // A declared kind (forgejo): goes through `ConnectorValidator::validate` for real.
+        let (tx, rx) = oneshot::channel();
+        command_tx
+            .send(WriteCommand::SetConnector {
+                slug: "acme".into(),
+                config: Box::new(ConnectorConfig::Forgejo(ForgejoConnectorConfig {
+                    label: "main".into(),
+                    url: "https://git.example.com".into(),
+                    token: "t".into(),
+                })),
+                respond: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap().expect("valid forgejo write succeeds");
+
+        // An undeclared kind (pennylane): case 2, counted but not SHACL-checked.
+        let (tx, rx) = oneshot::channel();
+        command_tx
+            .send(WriteCommand::SetConnector {
+                slug: "acme".into(),
+                config: Box::new(ConnectorConfig::Pennylane(PennylaneConnectorConfig {
+                    token: "t".into(),
+                    base_url: None,
+                })),
+                respond: tx,
+            })
+            .await
+            .unwrap();
+        rx.await
+            .unwrap()
+            .expect("undeclared-kind write still succeeds");
+
+        assert_eq!(
+            validator.validated_write_count(),
+            1,
+            "the one forgejo write must have run through the SAME validator this test built"
+        );
+        assert_eq!(
+            validator.unvalidated_write_count(),
+            1,
+            "the one pennylane write must have been counted by the SAME validator this test built"
+        );
     }
 }
