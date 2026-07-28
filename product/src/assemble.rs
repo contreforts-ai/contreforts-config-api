@@ -327,38 +327,75 @@ fn check_graph_not_vacuously_empty(
     }
 }
 
-/// Part 3's third completeness lint (contreforts/contreforts-config-api#9): closes
-/// the gap contreforts-core#16's own D15 rule 2 narrowing left open
+/// Kinds this crate **positively states** have no registry builder --
+/// contreforts/contreforts-config-api#11, replacing the strict set-equality invariant
+/// design decision 3 used to assert in `registry.rs` (see that module's own doc
+/// comment for the full story). A contributor's configuration is stored in the
+/// product graph through its `Declaration`; whether some Rust crate can build a
+/// `Box<dyn ContrefortsConnector>` from it is a fact about *this* crate's wiring, not
+/// about the declaration, so it lives here rather than in `declaration.ttl` (the
+/// issue is explicit that this must not become a fifth vocabulary term).
+///
+/// This is a **statement**, never an **inference**: a kind is declaration-only only
+/// because it is listed here, not because `registry::KNOWN_KINDS`/`real_builders`
+/// happens to have no entry for it. That is the whole point -- a kind simply
+/// forgotten from `real_builders()` and a kind that legitimately has no builder must
+/// stay distinguishable, and `registry::check_registry_and_contributors_agree` is
+/// what enforces it in both directions (a contributor missing from both this list and
+/// the registry fails; a kind listed here that *does* have a registry builder anyway
+/// also fails, as a direct contradiction).
+///
+/// Empty today: the only connector with a declaration is `forgejo`
+/// (contreforts/contreforts-config-api#11's verified inventory), and forgejo is
+/// constructible. `contreforts-connector-stalwart` is the first real case -- it has a
+/// `ConnectorDescriptor` in `contreforts-kg` but implements no `ContrefortsConnector`
+/// -- and belongs here once its declaration lands (C7 of the bootstrap epic,
+/// contreforts/contreforts-workspace#20); writing that declaration is explicitly out
+/// of scope for this issue.
+pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &[];
+
+/// Part 3's third completeness lint (contreforts/contreforts-config-api#9, narrowed by
+/// #11): closes the gap contreforts-core#16's own D15 rule 2 narrowing left open
 /// (`contreforts-declaration`'s `lint/config_field.rs`) -- a declaration that never
 /// uses `contreforts:configField` at all is exempt from every D15 check there,
 /// because rule 2 only fires on a node shape that already uses the term somewhere.
 /// That is harmless as long as every connector's adapter is hand-written (today's
-/// state before this issue), but stops being harmless the moment a *generic* adapter
-/// (`registry.rs`'s `build_generic`) reads the annotations mechanically: a wired
-/// connector naming zero `configField`s would build a config from an empty field
-/// map and report success -- absence presenting as success, same failure mode as
-/// every other build-time check in this crate.
+/// state before #9), but stops being harmless the moment a *generic* adapter
+/// (`registry.rs`'s `build_generic`) reads the annotations mechanically: a
+/// constructible connector naming zero `configField`s would build a config from an
+/// empty field map and report success -- absence presenting as success, same failure
+/// mode as every other build-time check in this crate.
 ///
-/// "Wired" needs no separate definition here: every [`Contributor`] already IS a
-/// wired kind, by `registry.rs`'s own design decision 3 (the registry's key set and
-/// this graph's contributor set are the same set by construction, and
-/// `registry::tests::registered_kinds_match_product_graph_contributors` is what
-/// keeps that true) -- so this check is simply "every contributor names at least
-/// one `configField`".
+/// **Narrowed to constructible kinds only (contreforts/contreforts-config-api#11).**
+/// #9's original justification -- "would build an empty config from any field map and
+/// report success" -- is about `registry.rs`'s generic builder, and a declaration-only
+/// contributor has no registry path at all: nothing ever calls `build_generic` for it,
+/// so there is no empty-config build to prevent. Naming zero `configField`s is exactly
+/// what "this component's stored configuration has no runtime-config surface this
+/// crate constructs" looks like for a declaration-only kind, and is not a defect.
+/// `declaration_only_kinds` (in practice, [`DECLARATION_ONLY_KINDS`]) is threaded
+/// through as a parameter rather than read as the module-level const directly, the
+/// same way [`resolve`](crate::registry) takes its tables as parameters -- so the
+/// narrowing itself can be exercised with synthetic kinds in tests, without needing a
+/// real declaration-only connector to exist yet.
 fn check_every_contributor_names_a_config_field(
     contributors: &[Contributor],
+    declaration_only_kinds: &[&str],
 ) -> Vec<AssembleError> {
     contributors
         .iter()
         .filter(|c| c.config_fields.is_empty())
+        .filter(|c| !declaration_only_kinds.contains(&c.kind.as_str()))
         .map(|c| {
             AssembleError(format!(
-                "{}: connector kind \"{}\" is wired into the product graph, but its \
-                 declaration names zero contreforts:configField properties -- a wired \
-                 connector with no declared runtime-config surface would build an empty \
-                 config from any field map and report success. Annotate at least one \
-                 property with contreforts:configField, or do not enable this \
-                 connector's feature.",
+                "{}: connector kind \"{}\" is wired into the product graph as \
+                 constructible (it is not listed in DECLARATION_ONLY_KINDS), but its \
+                 declaration names zero contreforts:configField properties -- a \
+                 constructible connector with no declared runtime-config surface would \
+                 build an empty config from any field map and report success. Annotate \
+                 at least one property with contreforts:configField, do not enable this \
+                 connector's feature, or -- if it truly has no registry builder by \
+                 design -- declare it in DECLARATION_ONLY_KINDS.",
                 c.crate_name, c.kind
             ))
         })
@@ -391,6 +428,7 @@ pub fn run(inputs: &[FeatureInput]) -> Result<Assembled, Vec<AssembleError>> {
         Ok(assembled) => {
             errors.extend(check_every_contributor_names_a_config_field(
                 &assembled.contributors,
+                DECLARATION_ONLY_KINDS,
             ));
             if let Some(e) = check_graph_not_vacuously_empty(any_enabled, assembled.triple_count) {
                 errors.push(e);
@@ -781,7 +819,7 @@ mod tests {
         // Unit-level proof, independent of `run()`'s plumbing, that the
         // check function itself distinguishes the two cases -- mutate by
         // emptying `config_fields` and the assertion that was true becomes
-        // false.
+        // false. No declaration-only kinds in play here -- that's the next test.
         let with_field = Contributor {
             crate_name: "c".to_string(),
             kind: "k".to_string(),
@@ -794,11 +832,69 @@ mod tests {
             category: None,
             config_fields: vec![],
         };
-        assert!(check_every_contributor_names_a_config_field(&[with_field]).is_empty());
+        assert!(check_every_contributor_names_a_config_field(&[with_field], &[]).is_empty());
         assert_eq!(
-            check_every_contributor_names_a_config_field(&[without_field]).len(),
+            check_every_contributor_names_a_config_field(&[without_field], &[]).len(),
             1
         );
+    }
+
+    // ── contreforts/contreforts-config-api#11: the D15 narrowing to constructible
+    // kinds only -- exercised with synthetic kinds, since no real declaration-only
+    // connector exists yet (forgejo is the only real declaration, and it is
+    // constructible) ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_declaration_only_contributor_naming_zero_config_fields_passes() {
+        // Scenario 4 of the issue's synthetic test list: a contributor whose kind is
+        // positively declared declaration-only has no registry path at all, so #9's
+        // "would build an empty config" justification does not apply to it -- naming
+        // zero configFields must not fail the build.
+        let declaration_only = Contributor {
+            crate_name: "synthetic-declaration-only-crate".to_string(),
+            kind: "synthetic-declaration-only-kind".to_string(),
+            category: None,
+            config_fields: vec![],
+        };
+        let errors = check_every_contributor_names_a_config_field(
+            &[declaration_only],
+            &["synthetic-declaration-only-kind"],
+        );
+        assert!(
+            errors.is_empty(),
+            "a declaration-only contributor naming zero configFields must pass; got: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_constructible_kind_naming_zero_config_fields_still_fails() {
+        // Scenario 5, the control case for the narrowing above: the exact same
+        // contributor, but its kind is absent from `declaration_only_kinds` --
+        // constructible by default -- must still fail, unchanged from #9. Mutation:
+        // starting from the passing test above, remove the kind from the
+        // declaration-only list, and the previously-empty result becomes one error.
+        let constructible = Contributor {
+            crate_name: "synthetic-constructible-crate".to_string(),
+            kind: "synthetic-constructible-kind".to_string(),
+            category: None,
+            config_fields: vec![],
+        };
+        let errors = check_every_contributor_names_a_config_field(&[constructible], &[]);
+        assert_eq!(
+            errors.len(),
+            1,
+            "a constructible kind naming zero configFields must still fail; got: {errors:?}"
+        );
+        let message = errors[0].0.clone();
+        assert!(
+            message.contains("synthetic-constructible-crate"),
+            "got: {message}"
+        );
+        assert!(
+            message.contains("synthetic-constructible-kind"),
+            "got: {message}"
+        );
+        assert!(message.contains("configField"), "got: {message}");
     }
 
     #[test]
