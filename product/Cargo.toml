@@ -34,6 +34,12 @@ contreforts-connector-forgejo = { path = "../../contreforts-connector-forgejo", 
 # [build-dependencies] below.
 contreforts-declaration = { path = "../../contreforts-core/declaration" }
 oxigraph = "0.5"
+# NOT optional, unlike the connector crates: `ContrefortsConnector` (the
+# registry's return type, src/registry.rs) is part of this crate's public
+# API regardless of which connector features are on -- with every feature
+# off the registry still has to type-check and return `Err`, so the trait
+# itself must always be in scope (contreforts/contreforts-config-api#6).
+contreforts-core = { path = "../../contreforts-core" }
 
 # Deliberately NOT `{ workspace = true }` anywhere in this file, matching
 # contreforts-declaration's own precedent: this crate's manifest must
@@ -43,3 +49,13 @@ oxigraph = "0.5"
 [build-dependencies]
 contreforts-declaration = { path = "../../contreforts-core/declaration" }
 oxigraph = "0.5"
+
+[dev-dependencies]
+# contreforts/contreforts-config-api#6's end-to-end test (tests/end_to_end.rs):
+# takes the real PRODUCT_GRAPH_TTL this crate assembles, builds a
+# contreforts_kg::ConnectorValidator from it, and exercises a real ConfigGraph
+# write through it -- no hand-copied Turtle anywhere in the chain (see that
+# file's own doc comment for the reasoning). Dev-only: this crate's runtime
+# job is assembly and registration, not validation, and contreforts-kg is
+# never needed by a consumer of the library target -- only by this one test.
+contreforts-kg = { path = "../../contreforts-kg" }
