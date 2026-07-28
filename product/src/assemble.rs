@@ -75,12 +75,39 @@ pub struct Contributor {
     /// `contreforts:category`'s value off the connector's own node shape,
     /// e.g. `Some("git-forge")`.
     pub category: Option<String>,
+    /// `(declared local field name, contreforts:configField target)` pairs
+    /// -- see `crate::ContributorInfo::config_fields`, which this becomes
+    /// verbatim once rendered (Part 1 of contreforts/contreforts-config-api#9).
+    /// Built from `Declaration::properties` below: every property carrying
+    /// a `contreforts:configField` annotation contributes one pair, keyed
+    /// by its `sh:path`'s local name -- the same short name a config-graph
+    /// field map already uses. A property with no annotation contributes
+    /// nothing, deliberately: identity and platform-stored fields (e.g.
+    /// forgejo's `label`, `groupMapping`) must never reach a runtime
+    /// config, and not appearing in this list is how that is enforced
+    /// (registry.rs's generic builder only ever reads this list).
+    pub config_fields: Vec<(String, String)>,
 }
 
 fn kind_from_crate_name(crate_name: &str) -> String {
     crate_name
         .strip_prefix("contreforts-connector-")
         .unwrap_or(crate_name)
+        .to_string()
+}
+
+/// A property shape's `sh:path`'s local name -- the part after the last `#`
+/// (or `/`, for a path shaped without one), matching how
+/// `contreforts-kg`'s field maps and this crate's own declaration files key
+/// their rows (e.g. `https://.../ontologies/forgejo#instanceUrl` ->
+/// `"instanceUrl"`). Falls back to the whole IRI on the (never seen in a
+/// real declaration) case where neither separator appears, rather than
+/// producing an empty string.
+fn local_name(iri: &str) -> String {
+    iri.rsplit(['#', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(iri)
         .to_string()
 }
 
@@ -177,10 +204,20 @@ pub fn assemble(declarations: &[(String, String)]) -> Result<Assembled, Vec<Asse
         match validate(turtle) {
             Ok(declaration) => match read_graph(turtle) {
                 Ok(graph) => {
+                    let config_fields = declaration
+                        .properties
+                        .iter()
+                        .filter_map(|p| {
+                            p.config_field
+                                .as_ref()
+                                .map(|cf| (local_name(&p.path), cf.clone()))
+                        })
+                        .collect();
                     contributors.push(Contributor {
                         crate_name: crate_name.clone(),
                         kind: kind_from_crate_name(crate_name),
                         category: declaration.category.clone(),
+                        config_fields,
                     });
                     graphs.push((crate_name.clone(), graph));
                 }
@@ -290,13 +327,51 @@ fn check_graph_not_vacuously_empty(
     }
 }
 
-/// Part 3, wrapping Part 2: runs both completeness lints around
+/// Part 3's third completeness lint (contreforts/contreforts-config-api#9): closes
+/// the gap contreforts-core#16's own D15 rule 2 narrowing left open
+/// (`contreforts-declaration`'s `lint/config_field.rs`) -- a declaration that never
+/// uses `contreforts:configField` at all is exempt from every D15 check there,
+/// because rule 2 only fires on a node shape that already uses the term somewhere.
+/// That is harmless as long as every connector's adapter is hand-written (today's
+/// state before this issue), but stops being harmless the moment a *generic* adapter
+/// (`registry.rs`'s `build_generic`) reads the annotations mechanically: a wired
+/// connector naming zero `configField`s would build a config from an empty field
+/// map and report success -- absence presenting as success, same failure mode as
+/// every other build-time check in this crate.
+///
+/// "Wired" needs no separate definition here: every [`Contributor`] already IS a
+/// wired kind, by `registry.rs`'s own design decision 3 (the registry's key set and
+/// this graph's contributor set are the same set by construction, and
+/// `registry::tests::registered_kinds_match_product_graph_contributors` is what
+/// keeps that true) -- so this check is simply "every contributor names at least
+/// one `configField`".
+fn check_every_contributor_names_a_config_field(
+    contributors: &[Contributor],
+) -> Vec<AssembleError> {
+    contributors
+        .iter()
+        .filter(|c| c.config_fields.is_empty())
+        .map(|c| {
+            AssembleError(format!(
+                "{}: connector kind \"{}\" is wired into the product graph, but its \
+                 declaration names zero contreforts:configField properties -- a wired \
+                 connector with no declared runtime-config surface would build an empty \
+                 config from any field map and report success. Annotate at least one \
+                 property with contreforts:configField, or do not enable this \
+                 connector's feature.",
+                c.crate_name, c.kind
+            ))
+        })
+        .collect()
+}
+
+/// Part 3, wrapping Part 2: runs all three completeness lints around
 /// [`assemble`], reporting every failure -- missing declarations,
-/// validation/collision failures from `assemble`, and (in principle,
-/// though `assemble`'s own validation makes it unreachable via this
-/// entry point today -- see `check_graph_not_vacuously_empty`'s own doc
-/// comment) a vacuously empty result -- together rather than stopping at
-/// the first.
+/// validation/collision failures from `assemble`, a wired kind naming no
+/// `configField`, and (in principle, though `assemble`'s own validation
+/// makes it unreachable via this entry point today -- see
+/// `check_graph_not_vacuously_empty`'s own doc comment) a vacuously empty
+/// result -- together rather than stopping at the first.
 pub fn run(inputs: &[FeatureInput]) -> Result<Assembled, Vec<AssembleError>> {
     let mut errors = check_feature_completeness(inputs);
 
@@ -314,6 +389,9 @@ pub fn run(inputs: &[FeatureInput]) -> Result<Assembled, Vec<AssembleError>> {
 
     match assemble(&declarations) {
         Ok(assembled) => {
+            errors.extend(check_every_contributor_names_a_config_field(
+                &assembled.contributors,
+            ));
             if let Some(e) = check_graph_not_vacuously_empty(any_enabled, assembled.triple_count) {
                 errors.push(e);
             }
@@ -342,9 +420,22 @@ pub fn render_generated_rs(assembled: &Assembled, graph_ttl_path: &str) -> Strin
             Some(cat) => format!("Some({cat:?})"),
             None => "None".to_string(),
         };
+        // Part 1 of contreforts/contreforts-config-api#9: carry the
+        // declared-name -> configField mapping into generated code as a
+        // literal `&[(&str, &str)]`, at build time -- re-parsing
+        // `PRODUCT_GRAPH_TTL` at runtime to recover something already
+        // known here would be the second source of truth this crate
+        // exists to avoid (see this issue's own text).
+        let config_fields_rs = c
+            .config_fields
+            .iter()
+            .map(|(declared, target)| format!("({declared:?}, {target:?})"))
+            .collect::<Vec<_>>()
+            .join(", ");
         contributors_rs.push_str(&format!(
-            "    crate::ContributorInfo {{ crate_name: {:?}, kind: {:?}, category: {} }},\n",
-            c.crate_name, c.kind, category_rs
+            "    crate::ContributorInfo {{ crate_name: {:?}, kind: {:?}, category: {}, \
+             config_fields: &[{}] }},\n",
+            c.crate_name, c.kind, category_rs, config_fields_rs
         ));
     }
 
@@ -409,6 +500,32 @@ mod tests {
                 sh:minCount 1 ;
                 sh:maxCount 1 ;
                 sh:order 1 ;
+            ] .
+    "#;
+
+    // SYNTH_A plus one contreforts:configField annotation -- exercises the
+    // "wired connector, real config surface" path through `run()` (Part 3,
+    // contreforts/contreforts-config-api#9: a contributor naming zero
+    // configFields now fails `run()`, so the plain SYNTH_A/SYNTH_B fixtures
+    // above can no longer stand in for a "this should succeed end to end"
+    // case -- only for the assemble()-only tests that predate that check).
+    const SYNTH_A_WITH_CONFIG_FIELD: &str = r#"
+        @prefix sh:           <http://www.w3.org/ns/shacl#> .
+        @prefix xsd:          <http://www.w3.org/2001/XMLSchema#> .
+        @prefix contreforts:  <https://contreforts.ds-labs.org/ontologies/declaration#> .
+        @prefix a:            <https://contreforts.ds-labs.org/ontologies/synth-a#> .
+
+        a:ConnectorAShape a sh:NodeShape ;
+            sh:targetClass a:ConnectorA ;
+            contreforts:category "test-only" ;
+            sh:property [
+                sh:path a:label ;
+                sh:name "Label" ;
+                sh:datatype xsd:string ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+                sh:order 1 ;
+                contreforts:configField "label" ;
             ] .
     "#;
 
@@ -597,10 +714,16 @@ mod tests {
 
     #[test]
     fn enabled_connector_with_a_declaration_succeeds() {
+        // SYNTH_A_WITH_CONFIG_FIELD, not plain SYNTH_A: since
+        // contreforts/contreforts-config-api#9's Part 3 check below, a
+        // contributor with zero contreforts:configField properties now
+        // fails `run()` -- see
+        // `enabled_connector_with_no_config_field_fails_the_build`, which
+        // proves that with plain SYNTH_A instead.
         let inputs = vec![FeatureInput {
             crate_name: "synth-a".to_string(),
             enabled: true,
-            declaration_turtle: Some(SYNTH_A.to_string()),
+            declaration_turtle: Some(SYNTH_A_WITH_CONFIG_FIELD.to_string()),
         }];
         let assembled = run(&inputs).unwrap();
         assert_eq!(assembled.contributors.len(), 1);
@@ -609,6 +732,41 @@ mod tests {
             assembled.contributors[0].category.as_deref(),
             Some("test-only")
         );
+        assert_eq!(
+            assembled.contributors[0].config_fields,
+            vec![("label".to_string(), "label".to_string())]
+        );
+    }
+
+    #[test]
+    fn enabled_connector_with_no_config_field_fails_the_build() {
+        // Part 3 (contreforts/contreforts-config-api#9): the gap D15's own
+        // narrowing left open. SYNTH_A is a perfectly valid declaration --
+        // `assemble()` alone accepts it happily (see
+        // `two_non_colliding_declarations_assemble_cleanly`) -- but it
+        // names zero contreforts:configField properties, and `run()` is
+        // where "wired but configures nothing" must become a build
+        // failure. Mutation: start from the passing
+        // `enabled_connector_with_a_declaration_succeeds` case above and
+        // remove its lone `contreforts:configField "label"` annotation
+        // (that's exactly the difference between SYNTH_A and
+        // SYNTH_A_WITH_CONFIG_FIELD) -- the build must now fail, naming
+        // the crate and the kind.
+        let inputs = vec![FeatureInput {
+            crate_name: "synth-a".to_string(),
+            enabled: true,
+            declaration_turtle: Some(SYNTH_A.to_string()),
+        }];
+        let errors = run(&inputs).expect_err(
+            "a wired connector whose declaration names zero configFields must fail the build",
+        );
+        let rendered = errors
+            .iter()
+            .map(|e| e.0.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("synth-a"), "got:\n{rendered}");
+        assert!(rendered.contains("configField"), "got:\n{rendered}");
     }
 
     #[test]
@@ -616,6 +774,31 @@ mod tests {
         assert!(check_graph_not_vacuously_empty(true, 0).is_some());
         assert!(check_graph_not_vacuously_empty(false, 0).is_none());
         assert!(check_graph_not_vacuously_empty(true, 5).is_none());
+    }
+
+    #[test]
+    fn check_every_contributor_names_a_config_field_is_the_function_run_calls() {
+        // Unit-level proof, independent of `run()`'s plumbing, that the
+        // check function itself distinguishes the two cases -- mutate by
+        // emptying `config_fields` and the assertion that was true becomes
+        // false.
+        let with_field = Contributor {
+            crate_name: "c".to_string(),
+            kind: "k".to_string(),
+            category: None,
+            config_fields: vec![("declared".to_string(), "target".to_string())],
+        };
+        let without_field = Contributor {
+            crate_name: "c".to_string(),
+            kind: "k".to_string(),
+            category: None,
+            config_fields: vec![],
+        };
+        assert!(check_every_contributor_names_a_config_field(&[with_field]).is_empty());
+        assert_eq!(
+            check_every_contributor_names_a_config_field(&[without_field]).len(),
+            1
+        );
     }
 
     #[test]
@@ -627,6 +810,10 @@ mod tests {
                 crate_name: "contreforts-connector-forgejo".to_string(),
                 kind: "forgejo".to_string(),
                 category: Some("git-forge".to_string()),
+                config_fields: vec![
+                    ("instanceUrl".to_string(), "url".to_string()),
+                    ("token".to_string(), "token".to_string()),
+                ],
             }],
         };
         let rendered = render_generated_rs(&assembled, "/tmp/out/product-graph.ttl");
@@ -636,5 +823,20 @@ mod tests {
         assert!(rendered.contains("contreforts-connector-forgejo"));
         assert!(rendered.contains(r#"kind: "forgejo""#));
         assert!(rendered.contains(r#"category: Some("git-forge")"#));
+        // Part 1: the configField mapping must actually be in the
+        // generated source, not just the manifest's other fields.
+        assert!(
+            rendered.contains(r#"config_fields: &[("instanceUrl", "url"), ("token", "token")]"#)
+        );
+    }
+
+    #[test]
+    fn local_name_takes_the_iri_local_part() {
+        assert_eq!(
+            local_name("https://contreforts.ds-labs.org/ontologies/forgejo#instanceUrl"),
+            "instanceUrl"
+        );
+        assert_eq!(local_name("https://example.org/no-fragment/token"), "token");
+        assert_eq!(local_name("plain"), "plain");
     }
 }

@@ -7,45 +7,57 @@
 //! by the same short field names the declaration's own `sh:path`s use -- into a
 //! working `Box<dyn ContrefortsConnector>`.
 //!
-//! ## Design decision 1: the field-name / identity mismatch
+//! ## Design decision 1: a generic builder, reversing this module's original stance
 //!
-//! `ForgejoConfig` (the runtime type `ForgejoConnector::new` actually takes) is `{
-//! url, token }`. The config graph's field map is keyed by `{ label, instanceUrl,
-//! token }`, per `declaration.ttl`. Two things are true and neither can be fixed by
-//! renaming *one* side to match the other:
+//! **This reverses the design this module used to document here** -- the previous
+//! version of this comment argued *against* a generic serde-based bridge, in favour
+//! of a small hand-written adapter per connector (`build_forgejo`, reading
+//! `"instanceUrl"`/`"token"` as Rust literals). contreforts/contreforts-config-api#9
+//! is why that reversal is now correct rather than merely convenient, and it is
+//! worth saying plainly why the earlier reasoning does not survive, rather than
+//! leaving a future reader to wonder:
 //!
-//!   - `instanceUrl` (declared) and `url` (`ForgejoConfig`'s field) name the same
-//!     value, just differently. A `#[serde(rename = "instanceUrl")]` on
-//!     `ForgejoConfig::url` would bridge this in one line -- but that edit lives in
-//!     `contreforts-connector-forgejo`, a different repo, and is explicitly out of
-//!     scope for this issue (as is any change to a declaration). So the bridge has to
-//!     live here, in the registry, not in either of the two things it bridges.
-//!   - `label` is not a naming mismatch at all: it has no counterpart in
-//!     `ForgejoConfig` because it is not configuration. It is *identity* -- which
-//!     Forgejo instance this is, the thing that scoped the field map's own lookup
-//!     (`connector_iri(kind, company, label)`) before the registry ever saw it. Adding
-//!     it to `ForgejoConfig` would be adding a field the connector never reads.
+//!   - The original comment's first ground was that "a uniform serde-based bridge
+//!     would need every connector crate to align its field names". That is exactly
+//!     what `contreforts:configField` (contreforts-core#16, D15) removes: a
+//!     declaration now *states*, next to the field it describes, which config
+//!     struct field it feeds (`forgejo:instanceUrl` -> `"url"`) -- so no alignment is
+//!     needed, and the fact lives in the one place that can go stale loudly (a
+//!     failed build, Part 3 below) rather than in a hand-written adapter no lint
+//!     checks against the declaration at all.
+//!   - The second ground was needing every connector to "derive `Deserialize`,
+//!     ... a change to other repos this crate does not control the timing of". True,
+//!     and irrelevant: `erpnext` and `pennylane` lack the derive, but they also
+//!     publish no declaration, so they are not wired into this registry and cannot
+//!     be reached through it. A connector only ever reaches [`KNOWN_KINDS`] /
+//!     [`real_builders`] by publishing a declaration, and the same issue that adds
+//!     a connector's declaration adds its `Deserialize`/`Serialize` derives (C7).
+//!     There is no reachable state where a connector needs a bespoke adapter
+//!     *because* the derive is missing.
 //!
-//! **Resolution**: a small, hand-written per-connector adapter function (`build_forgejo`
-//! below) that reads exactly the fields its connector's config type needs, under
-//! their *declared* names, and constructs that type directly -- never a generic
-//! serde-from-the-whole-map bridge. `contreforts-kg`'s own `set_forgejo_connector`
-//! independently arrived at the identical shape for the opposite direction (writing):
-//! it hand-lists `("label", ...), ("instanceUrl", config.url.as_str()), ("token",
-//! ...)]` rather than deriving field names mechanically. That is not a coincidence --
-//! it is the same mismatch, seen from the other side, resolved the same way.
+//! **Resolution now**: [`build_generic`] below, one function parameterised over a
+//! connector's config type, its connector type and its constructor. It translates
+//! the caller's field map through the *declared* configField mapping (Part 1, read
+//! off `crate::CONTRIBUTORS`, generated at build time from the declaration itself --
+//! never a hand-listed field name), deserializes the connector's own config type
+//! from the result, and calls the constructor. `label` -- identity, not
+//! configuration, per the same reasoning the old comment gave -- is simply absent
+//! from the configField mapping and is never read; that is not special-cased here,
+//! it falls out of only ever consulting the declared mapping (see
+//! `registry_tests`/`tests` below for the test this issue asked to make that
+//! property explicit rather than assumed).
 //!
-//! **Why this generalises**: every future connector will have *some* version of this
-//! mismatch (contreforts-config-api#6's "verified inventory" found six distinct
-//! runtime config types, and only four derive `Deserialize` at all) -- a uniform
-//! serde-based bridge would need every connector crate to align its field names and
-//! derive `Deserialize`, both of which are changes to *other* repos this crate does
-//! not control the timing of. A one-function-per-connector adapter needs none of
-//! that: it costs one small, obvious function per connector (mirroring
-//! `build.rs`'s `CONNECTORS` table, one entry per wired connector), reads the
-//! declared names the field map actually uses, and drops whatever is identity rather
-//! than configuration -- a judgement call the connector's own config type already
-//! encodes structurally (identity fields are exactly the ones missing from it).
+//! `contreforts-kg`'s own `set_forgejo_connector` still hand-lists `("label", ...),
+//! ("instanceUrl", config.url.as_str()), ("token", ...)` for the opposite direction
+//! (writing) -- that is untouched by this issue (out of scope: no change to
+//! `contreforts-kg`), and is a reminder that the write side has not yet had its own
+//! D15 moment.
+//!
+//! **The constructors are uniform**, checked across every connector that could ever
+//! be wired here: `ForgejoConnector::new(&ForgejoConfig)`, `GitlabConnector::new(&GitlabConfig)`,
+//! `O365Connector::new(&O365Config)`, `CaldavConnector::new(&CaldavConfig)` are all
+//! `fn new(config: &Config) -> Result<Self, ConnectorError>` -- which is what makes
+//! one generic function possible instead of four near-identical ones.
 //!
 //! ## Design decision 2: three distinguishable "no such kind" errors
 //!
@@ -93,6 +105,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+#[cfg(feature = "forgejo")]
+use contreforts_core::ConnectorError;
 use contreforts_core::ContrefortsConnector;
 
 /// One connector kind this crate has ever wired, independent of whether its gating
@@ -142,35 +156,136 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
+/// The generic builder (contreforts/contreforts-config-api#9, Part 2): one function,
+/// parameterised over a connector's runtime config type `C`, its connector type `T`
+/// and its constructor -- see this module's design decision 1 for why a single
+/// generic function is possible where previously it was not.
+///
+/// `config_fields` is `(declared local field name, contreforts:configField target)`
+/// pairs -- exactly `crate::ContributorInfo::config_fields`, generated at build time
+/// from the declaration's own annotations (Part 1,
+/// `assemble.rs::render_generated_rs`). A property with no annotation (identity,
+/// like forgejo's `label`, or platform-stored state, like `groupMapping`) is simply
+/// not in this slice and is never read here -- this is how "identity fields must
+/// not be passed" falls out rather than being special-cased, per this issue's own
+/// requirement.
+///
+/// Two checks live here, both new in this issue:
+///   - an empty `config_fields` is refused outright (Part 3) rather than silently
+///     building a connector from an empty config. The *primary* enforcement of this
+///     is `assemble.rs`'s build-time completeness lint
+///     (`check_every_contributor_names_a_config_field`), which stops a
+///     zero-configField wired kind from ever reaching a real `cargo build` in the
+///     first place -- unreachable via [`real_builders`] in practice, the same way
+///     [`NoSuchKind::NotRegistered`] is. This is the defense that fires if that
+///     invariant is ever bypassed, so it still fails loud rather than reporting a
+///     false success.
+///   - after deserializing `C`, `serde_json::to_value(&config)` recovers `C`'s real
+///     field names, and every declared `configField` target is checked against them
+///     (Part 4). `serde`'s default unknown-field tolerance means a `configField`
+///     naming a struct field that does not exist would otherwise vanish without a
+///     trace whenever the real field is `Option` -- see this module's own tests for
+///     the mutation that proves it.
+///
+/// Runs on every call, not just the first -- see this module's own doc comment
+/// above ("this crate does") for why a true `cargo build`-time check is not
+/// reachable here: `build.rs` has no dependency on any connector crate's real
+/// config type, only on its declaration's Turtle, so it cannot itself call
+/// `serde_json::to_value` on anything. This is the earliest point in the crate's
+/// own compiled code that a real `C` value exists to check against. The cost is one
+/// small JSON round-trip per connector construction, which is not on any hot path
+/// in this crate.
+///
+/// `#[cfg(feature = "forgejo")]`, matching the one connector that calls it today
+/// (`build_forgejo`, below) -- the same reason `require_field` carried this gate
+/// before this issue. A second connector's own `#[cfg(feature = "...")]`-gated
+/// table entry would call this too, without needing to touch this gate: Rust only
+/// requires *a* caller to exist under the active feature set, not a specific one.
 #[cfg(feature = "forgejo")]
-fn require_field<'a>(
-    fields: &'a BTreeMap<String, String>,
-    key: &str,
+fn build_generic<C, T>(
     kind: &str,
-) -> Result<&'a str, BuildError> {
-    fields.get(key).map(String::as_str).ok_or_else(|| {
-        BuildError(format!(
-            "{kind}: field map is missing '{key}', which its declaration requires"
-        ))
-    })
+    fields: &BTreeMap<String, String>,
+    config_fields: &[(&'static str, &'static str)],
+    ctor: impl FnOnce(&C) -> Result<T, ConnectorError>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError>
+where
+    C: serde::de::DeserializeOwned + serde::Serialize,
+    T: ContrefortsConnector + 'static,
+{
+    if config_fields.is_empty() {
+        return Err(BuildError(format!(
+            "{kind}: its declaration names zero contreforts:configField properties, so \
+             there is nothing to build a runtime config from -- this should already have \
+             failed the product graph's build-time completeness check (contreforts-product's \
+             assemble.rs); reaching this guard at all is itself a bug in contreforts-product, \
+             not a configuration problem"
+        )));
+    }
+
+    let mut object = serde_json::Map::with_capacity(config_fields.len());
+    for (declared_name, config_field_name) in config_fields {
+        let value = fields.get(*declared_name).ok_or_else(|| {
+            BuildError(format!(
+                "{kind}: field map is missing '{declared_name}', which its declaration requires"
+            ))
+        })?;
+        object.insert(
+            (*config_field_name).to_string(),
+            serde_json::Value::String(value.clone()),
+        );
+    }
+
+    let config: C = serde_json::from_value(serde_json::Value::Object(object))
+        .map_err(|e| BuildError(format!("{kind}: could not build its runtime config: {e}")))?;
+
+    // Part 4: `serde_json::to_value` on the constructed config recovers C's real
+    // field names -- a configField naming anything else is a typo the connector
+    // will otherwise silently never see.
+    let real_fields = serde_json::to_value(&config)
+        .ok()
+        .and_then(|v| match v {
+            serde_json::Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for (declared_name, config_field_name) in config_fields {
+        if !real_fields.contains_key(*config_field_name) {
+            return Err(BuildError(format!(
+                "{kind}: contreforts:configField \"{config_field_name}\" (declared on property \
+                 \"{declared_name}\") names no field on {kind}'s runtime config struct -- check \
+                 the declaration for a typo against the connector's own config type"
+            )));
+        }
+    }
+
+    ctor(&config)
+        .map(|c| Box::new(c) as Box<dyn ContrefortsConnector>)
+        .map_err(|e| BuildError(format!("{kind}: {e}")))
 }
 
-/// forgejo's adapter -- design decision 1 above. `label` is read by nothing here: it
-/// identified which field-map row this is before the registry ever saw it, and
-/// `ForgejoConfig` has no field for it.
+/// forgejo's table entry -- design decision 1 above. Names only its config type,
+/// connector type and constructor, plus the `config_fields` slice read off the
+/// build-time-generated `crate::CONTRIBUTORS`; no connector field name (e.g.
+/// `"instanceUrl"`, `"token"`) appears anywhere in this crate any more -- those live
+/// only in `declaration.ttl`, in `contreforts-connector-forgejo`.
 #[cfg(feature = "forgejo")]
 fn build_forgejo(
     fields: &BTreeMap<String, String>,
 ) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
     use contreforts_connector_forgejo::{ForgejoConfig, ForgejoConnector};
 
-    let url = require_field(fields, "instanceUrl", "forgejo")?;
-    let token = require_field(fields, "token", "forgejo")?;
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "forgejo")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
 
-    let config = ForgejoConfig::new(url, token);
-    ForgejoConnector::new(&config)
-        .map(|c| Box::new(c) as Box<dyn ContrefortsConnector>)
-        .map_err(|e| BuildError(format!("forgejo: {e}")))
+    build_generic::<ForgejoConfig, ForgejoConnector>(
+        "forgejo",
+        fields,
+        config_fields,
+        ForgejoConnector::new,
+    )
 }
 
 /// The real, `#[cfg]`-gated builder table: exactly one entry per connector whose
@@ -302,6 +417,8 @@ pub fn registered_kinds() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "forgejo")]
+    use contreforts_connector_forgejo::{ForgejoConfig, ForgejoConnector};
 
     // ── the same-set-by-construction guarantee (design note 3) ──────────────────
 
@@ -455,5 +572,125 @@ mod tests {
     #[test]
     fn empty_registry_with_no_features_has_no_registered_kinds() {
         assert!(registered_kinds().is_empty());
+    }
+
+    // ── Part 2: identity fields fall out, they are not special-cased ────────────
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn label_and_an_unrelated_field_never_reach_the_config() {
+        // `label` carries no contreforts:configField in forgejo's real declaration.ttl
+        // (it is identity, not configuration -- design decision 1 above). Proving
+        // this is not special-cased anywhere in `build_generic`: a field map that
+        // includes `label` *and* a field the declaration never mentions at all must
+        // build exactly as well as one with only the two real configFields, because
+        // the generic builder only ever reads `config_fields` -- nothing else in the
+        // map is looked at, whatever it contains.
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://git.example.com".to_string(),
+        );
+        fields.insert("token".to_string(), "tok".to_string());
+        fields.insert("totallyUnrelatedField".to_string(), "ignored".to_string());
+
+        let connector =
+            build("forgejo", &fields).expect("label and an unrelated field must be tolerated");
+        assert_eq!(connector.source_name(), "forgejo");
+    }
+
+    // ── Part 3: a wired kind naming zero configFields must fail, not silently
+    // succeed with an empty config ────────────────────────────────────────────
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn build_generic_refuses_an_empty_config_fields_slice_without_calling_the_constructor() {
+        // The primary enforcement of Part 3 is
+        // `assemble::check_every_contributor_names_a_config_field`, which fails a
+        // real `cargo build` before a zero-configField wired kind can ever reach
+        // this function through `real_builders`. This test exercises
+        // `build_generic`'s own defense directly, with a synthetic empty
+        // `config_fields` slice standing in for that (otherwise unreachable) case --
+        // and proves the constructor is never even called: the closure panics if it
+        // runs at all.
+        let fields = BTreeMap::new();
+        let err = build_generic::<ForgejoConfig, ForgejoConnector>(
+            "synthetic-empty",
+            &fields,
+            &[],
+            |_: &ForgejoConfig| -> Result<ForgejoConnector, ConnectorError> {
+                panic!("constructor must not run when config_fields is empty")
+            },
+        )
+        .err()
+        .expect("an empty config_fields slice must be refused");
+        let message = err.to_string();
+        assert!(message.contains("synthetic-empty"), "got: {message}");
+        assert!(message.contains("zero"), "got: {message}");
+    }
+
+    // ── Part 4: a configField naming a nonexistent struct field must be caught,
+    // even when the real field is Option and deserialize alone would stay silent
+    // ─────────────────────────────────────────────────────────────────────────
+
+    #[cfg(feature = "forgejo")]
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SyntheticOptionalConfig {
+        real_field: Option<String>,
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn build_generic_catches_a_config_field_naming_a_nonexistent_struct_field() {
+        // The correct annotation would name "real_field", the struct's one actual
+        // field. Mutation: name "typo_field" instead -- a field that does not exist
+        // on SyntheticOptionalConfig at all. Because real_field is Option, serde's
+        // default unknown-field tolerance means `serde_json::from_value` SUCCEEDS
+        // despite the typo (real_field simply stays None) -- without Part 4's
+        // `serde_json::to_value` check, this call would sail through to the
+        // constructor with a config that silently never got the value the
+        // declaration claims it set. The panic in the constructor closure proves it
+        // is never reached: the check must fire first.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredName".to_string(), "some-value".to_string());
+
+        let err = build_generic::<SyntheticOptionalConfig, ForgejoConnector>(
+            "synthetic",
+            &fields,
+            &[("declaredName", "typo_field")],
+            |_| -> Result<ForgejoConnector, ConnectorError> {
+                panic!("constructor must not run once the typo is caught")
+            },
+        )
+        .err()
+        .expect("a configField naming a nonexistent struct field must be rejected");
+
+        let message = err.to_string();
+        assert!(message.contains("synthetic"), "got: {message}");
+        assert!(message.contains("declaredName"), "got: {message}");
+        assert!(message.contains("typo_field"), "got: {message}");
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn build_generic_accepts_a_config_field_naming_a_real_struct_field() {
+        // The control case for the mutation test above: the *correct* annotation
+        // ("real_field", not "typo_field") must build cleanly, proving the Part 4
+        // check does not reject valid mappings along with invalid ones.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredName".to_string(), "some-value".to_string());
+
+        let connector = build_generic::<SyntheticOptionalConfig, ForgejoConnector>(
+            "synthetic",
+            &fields,
+            &[("declaredName", "real_field")],
+            |_| ForgejoConnector::new(&ForgejoConfig::new("https://git.example.com", "tok")),
+        );
+        assert!(
+            connector.is_ok(),
+            "a configField naming a real struct field must be accepted: {:?}",
+            connector.err()
+        );
     }
 }
