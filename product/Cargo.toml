@@ -40,6 +40,16 @@ oxigraph = "0.5"
 # off the registry still has to type-check and return `Err`, so the trait
 # itself must always be in scope (contreforts/contreforts-config-api#6).
 contreforts-core = { path = "../../contreforts-core" }
+# New with contreforts/contreforts-config-api#9's generic registry builder
+# (src/registry.rs): translates a caller's field map into a connector's own
+# config type via the declaration's `contreforts:configField` mapping, and
+# derive(Serialize) is what makes Part 4's `serde_json::to_value` typo check
+# possible at all. NOT a [build-dependencies] entry: registry.rs is only
+# ever compiled into this crate's library target, never into build.rs
+# (build.rs only pulls in src/assemble.rs by path -- see build.rs's own doc
+# comment), so build.rs has no need of either crate.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 # Deliberately NOT `{ workspace = true }` anywhere in this file, matching
 # contreforts-declaration's own precedent: this crate's manifest must
