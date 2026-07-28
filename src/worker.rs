@@ -168,7 +168,11 @@ fn handle(
     // this API performed bypassed C6's SHACL validation entirely, no matter how much of it was
     // built and tested elsewhere. `with_validator` is the one-line fix; everything else in this
     // module is unchanged.
-    let cfg = ConfigGraph::with_validator(store, validator);
+    //
+    // contreforts-kg#24 / contreforts-config-api#15: `declarations` and the validator are
+    // independent parameters now, but `validator.declarations()` is the declarations this same
+    // validator was built from, so writes stay in namespace agreement with themselves.
+    let cfg = ConfigGraph::with_validator(store, validator.declarations(), validator);
     match cmd {
         WriteCommand::AddCompany { config, respond } => {
             let slug = config.slug.clone();

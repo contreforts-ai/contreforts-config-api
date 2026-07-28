@@ -23,8 +23,8 @@
 #![cfg(feature = "forgejo")]
 
 use contreforts_kg::{
-    CompanyConfig, ConfigGraph, ConnectorValidator, ForgejoConnectorConfig, GraphStore,
-    all_connector_kinds,
+    CompanyConfig, ConfigGraph, ConnectorDeclarations, ConnectorValidator, ForgejoConnectorConfig,
+    GraphStore, all_connector_kinds,
 };
 
 fn validator() -> ConnectorValidator {
@@ -43,7 +43,10 @@ fn validator() -> ConnectorValidator {
 }
 
 fn company(store: &GraphStore) {
-    ConfigGraph::new(store)
+    // contreforts-kg#24 / contreforts-config-api#15: `add_company` queries hardcoded `core:`
+    // predicates only, same as `routes/companies.rs` -- no connector's declared namespace
+    // applies here.
+    ConfigGraph::new(store, ConnectorDeclarations::none())
         .add_company(&CompanyConfig {
             slug: "acme".to_string(),
             name: "Acme".to_string(),
@@ -56,7 +59,10 @@ fn valid_forgejo_config_write_is_accepted_against_the_real_product_graph() {
     let validator = validator();
     let store = GraphStore::in_memory().expect("in-memory store");
     company(&store);
-    let cg = ConfigGraph::with_validator(&store, &validator);
+    // Real declarations from the same validator: this test exists to prove namespace
+    // resolution and SHACL validation agree against the real product graph, so `none()` here
+    // would defeat the point of the test.
+    let cg = ConfigGraph::with_validator(&store, validator.declarations(), &validator);
 
     cg.set_forgejo_connector(
         "acme",
@@ -80,7 +86,10 @@ fn violating_forgejo_config_write_is_rejected_naming_the_field() {
     let validator = validator();
     let store = GraphStore::in_memory().expect("in-memory store");
     company(&store);
-    let cg = ConfigGraph::with_validator(&store, &validator);
+    // Real declarations from the same validator: this test exists to prove namespace
+    // resolution and SHACL validation agree against the real product graph, so `none()` here
+    // would defeat the point of the test.
+    let cg = ConfigGraph::with_validator(&store, validator.declarations(), &validator);
 
     // `declaration.ttl`'s real `forgejo:instanceUrl` carries
     // `sh:pattern "^https?://[^\\s]+$"` -- this value has no scheme at all, so it

@@ -13,7 +13,12 @@ use axum::{
 };
 
 use contreforts_kg::ConfigGraph;
+use contreforts_kg::ConnectorDeclarations;
 use contreforts_kg::config_graph::SparqlTemplateConfig;
+
+// contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
+// `none()`. SPARQL template CRUD queries hardcoded `core:` predicates only -- it never calls
+// `connector_namespace` -- so no connector's declared namespace applies here.
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;
@@ -39,7 +44,9 @@ async fn list(
     load_company(&state, &slug).await?;
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_sparql_templates(&slug))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_sparql_templates(&slug)
+        })
         .await?;
     Ok(Json(items))
 }
@@ -69,7 +76,10 @@ async fn get_one(
     let (company, lookup) = (slug.clone(), label.clone());
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_sparql_template(&company, &lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none())
+                .get_sparql_template(&company, &lookup)
+        })
         .await?
         .map(Json)
         .ok_or_else(|| {
@@ -84,7 +94,10 @@ async fn remove(
     let (company, lookup) = (slug.clone(), label.clone());
     let exists = state
         .service
-        .read(move |store| ConfigGraph::new(store).get_sparql_template(&company, &lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none())
+                .get_sparql_template(&company, &lookup)
+        })
         .await?;
     if exists.is_none() {
         return Err(ApiError::NotFound(format!(
@@ -105,7 +118,9 @@ async fn ensure_defaults(
     state.service.ensure_default_templates(slug.clone()).await?;
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_sparql_templates(&slug))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_sparql_templates(&slug)
+        })
         .await?;
     Ok(Json(items))
 }

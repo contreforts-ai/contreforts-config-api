@@ -108,8 +108,14 @@ impl ConfigService {
         F: FnOnce(&ConfigGraph<'_>) -> contreforts_kg::Result<R> + Send + 'static,
     {
         let validator = Arc::clone(&self.validator);
-        self.read(move |store| f(&ConfigGraph::with_validator(store, &validator)))
-            .await
+        self.read(move |store| {
+            f(&ConfigGraph::with_validator(
+                store,
+                validator.declarations(),
+                &validator,
+            ))
+        })
+        .await
     }
 
     /// Execute a SPARQL SELECT/ASK/CONSTRUCT query under the read semaphore.

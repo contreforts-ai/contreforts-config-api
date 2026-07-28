@@ -8,7 +8,13 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{ConfigGraph, KnowledgeBaseConfig};
+use contreforts_kg::{ConfigGraph, ConnectorDeclarations, KnowledgeBaseConfig};
+
+// contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
+// `none()`. KnowledgeBase CRUD and `list_agents` (used here only to find agents that still
+// reference a KB) query hardcoded `core:` predicates -- neither ever calls
+// `connector_namespace` -- so no connector's declared namespace applies to any read/write in
+// this file.
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;
@@ -31,7 +37,9 @@ async fn list(
     load_company(&state, &slug).await?;
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_knowledge_bases(&slug))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_knowledge_bases(&slug)
+        })
         .await?;
     Ok(Json(items))
 }
@@ -74,7 +82,9 @@ async fn remove(
     let (company, target) = (slug.clone(), label.clone());
     let dependents = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_agents(&company))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_agents(&company)
+        })
         .await?
         .into_iter()
         .filter(|a| a.knowledge_base_label == target)
@@ -99,7 +109,10 @@ pub(crate) async fn load(
     let (company, lookup) = (slug.to_string(), label.to_string());
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_knowledge_base(&company, &lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none())
+                .get_knowledge_base(&company, &lookup)
+        })
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("knowledge base '{label}' for company '{slug}'")))
 }
