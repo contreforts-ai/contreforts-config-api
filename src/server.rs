@@ -14,6 +14,7 @@ use contreforts_core::GraphConfig;
 use contreforts_kg::GraphStore;
 
 use crate::service::DEFAULT_READ_CONCURRENCY;
+use crate::validator::build_connector_validator;
 use crate::{AppState, ConfigService, build_router, spawn_writer};
 
 const COMMAND_BUFFER: usize = 128;
@@ -65,8 +66,20 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
     let store = Arc::new(GraphStore::open(&config.graph_store_path)?);
     info!(path = %config.graph_store_path, "opened oxigraph store");
 
+    // contreforts-config-api#13: built once here, at startup, from the compiled-in product
+    // graph, and held for the process's lifetime -- handed to the write actor below and to
+    // every read `ConfigService::read_config` performs, never rebuilt per call.
+    // `build_connector_validator` itself logs the per-kind report (via `ConnectorValidator::new`)
+    // and hard-fails if it covers zero connector kinds.
+    let validator = Arc::new(build_connector_validator()?);
+
     let (event_tx, _initial_subscriber) = broadcast::channel(EVENT_BUFFER);
-    let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), COMMAND_BUFFER);
+    let command_tx = spawn_writer(
+        Arc::clone(&store),
+        event_tx.clone(),
+        COMMAND_BUFFER,
+        Arc::clone(&validator),
+    );
 
     let read_concurrency = config.read_concurrency.unwrap_or(DEFAULT_READ_CONCURRENCY);
     let service = Arc::new(ConfigService::new(
@@ -74,6 +87,7 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
         command_tx,
         event_tx,
         read_concurrency,
+        validator,
     ));
 
     let router = build_router(AppState::new(service));

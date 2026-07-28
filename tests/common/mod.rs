@@ -17,8 +17,8 @@ use tokio::sync::broadcast;
 use tower::ServiceExt;
 
 use contreforts_config_api::{
-    AppState, ConfigEvent, ConfigService, build_router, service::DEFAULT_READ_CONCURRENCY,
-    spawn_writer,
+    AppState, ConfigEvent, ConfigService, build_connector_validator, build_router,
+    service::DEFAULT_READ_CONCURRENCY, spawn_writer,
 };
 use contreforts_kg::GraphStore;
 
@@ -32,12 +32,22 @@ pub struct TestHarness {
 pub fn harness() -> TestHarness {
     let store = Arc::new(GraphStore::in_memory().expect("in-memory store opens"));
     let (event_tx, events) = broadcast::channel(64);
-    let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 16);
+    // contreforts-config-api#13: exercise the same real, compiled-in product graph the binary
+    // does -- not a synthetic validator -- so these HTTP-layer tests prove the actual wiring,
+    // acceptance-test included.
+    let validator = Arc::new(build_connector_validator().expect("real product graph validates"));
+    let command_tx = spawn_writer(
+        Arc::clone(&store),
+        event_tx.clone(),
+        16,
+        Arc::clone(&validator),
+    );
     let service = Arc::new(ConfigService::new(
         store,
         command_tx,
         event_tx,
         DEFAULT_READ_CONCURRENCY,
+        validator,
     ));
     let state = AppState::new(service);
     let router = build_router(state.clone());

@@ -13,8 +13,8 @@ use tokio::task;
 
 use contreforts_kg::config_graph::SparqlTemplateConfig;
 use contreforts_kg::{
-    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, GraphError, GraphStore,
-    KnowledgeBaseConfig,
+    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, ConnectorValidator, GraphError,
+    GraphStore, KnowledgeBaseConfig,
 };
 
 use crate::error::ApiError;
@@ -29,6 +29,20 @@ pub struct ConfigService {
     command_tx: mpsc::Sender<WriteCommand>,
     read_semaphore: Arc<Semaphore>,
     event_tx: broadcast::Sender<ConfigEvent>,
+    /// contreforts-config-api#13: the same validator instance `worker.rs` writes through,
+    /// handed to every [`ConfigGraph`] this service builds for a *read* too -- see
+    /// [`Self::read_config`]. Reads never call `ConnectorValidator::validate` (only
+    /// `write_connector` does), so this buys no validation; what it buys is namespace
+    /// agreement. `ConfigGraph::connector_namespace` picks the declared (e.g. `forgejo:`)
+    /// predicate/class IRIs when a validator covering that kind is present, and falls back to
+    /// `CORE_NS` when none is -- so a read built from `ConfigGraph::new` (no validator) looks
+    /// for a declared kind's triples under the wrong namespace entirely once writes start using
+    /// `with_validator`. Confirmed empirically while wiring this issue: every forgejo
+    /// round-trip test in this crate started failing (writes landed under `forgejo:`, reads
+    /// still queried `core:`) until reads got the same validator. The issue's own text says
+    /// "reads need no validator — do not touch them"; that is wrong for exactly this one path,
+    /// and is called out in the PR description rather than silently overridden.
+    validator: Arc<ConnectorValidator>,
 }
 
 impl ConfigService {
@@ -37,12 +51,14 @@ impl ConfigService {
         command_tx: mpsc::Sender<WriteCommand>,
         event_tx: broadcast::Sender<ConfigEvent>,
         read_concurrency: usize,
+        validator: Arc<ConnectorValidator>,
     ) -> Self {
         Self {
             store,
             command_tx,
             event_tx,
             read_semaphore: Arc::new(Semaphore::new(read_concurrency.max(1))),
+            validator,
         }
     }
 
@@ -83,13 +99,17 @@ impl ConfigService {
     }
 
     /// Convenience wrapper for the many handlers whose read is a single
-    /// [`ConfigGraph`] call.
+    /// [`ConfigGraph`] call. Builds the `ConfigGraph` `with_validator` (see the field doc on
+    /// [`Self::validator`]) so a read resolves a declared connector kind's IRIs exactly the way
+    /// the write path just stored them.
     pub async fn read_config<R, F>(&self, f: F) -> Result<R, ApiError>
     where
         R: Send + 'static,
         F: FnOnce(&ConfigGraph<'_>) -> contreforts_kg::Result<R> + Send + 'static,
     {
-        self.read(move |store| f(&ConfigGraph::new(store))).await
+        let validator = Arc::clone(&self.validator);
+        self.read(move |store| f(&ConfigGraph::with_validator(store, &validator)))
+            .await
     }
 
     /// Execute a SPARQL SELECT/ASK/CONSTRUCT query under the read semaphore.

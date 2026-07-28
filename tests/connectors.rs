@@ -199,6 +199,108 @@ async fn every_connector_kind_round_trips() {
     }
 }
 
+/// The acceptance test for contreforts-config-api#13: a connector write that violates its
+/// declared SHACL shape, sent through the real HTTP layer (not a test harness calling
+/// `ConfigGraph` directly), is rejected with a 4xx naming the violating field. Before this
+/// issue, this could never happen -- every non-test `ConfigGraph` call site used `::new`, with
+/// no validator wired in at all, so a malformed forgejo connector like this one would have been
+/// accepted and stored verbatim.
+///
+/// `url` here fails forgejo's declared `sh:pattern "^https?://[^\\s]+$"` on `instanceUrl`
+/// (`contreforts-connector-forgejo/declaration.ttl`) -- a value with no scheme at all.
+#[tokio::test]
+async fn malformed_connector_write_is_rejected_through_the_http_layer() {
+    let h = harness();
+    seed_company(&h.router, "acme").await;
+
+    let (status, body) = request(
+        &h.router,
+        Method::POST,
+        "/api/v1/companies/acme/connectors",
+        Some(json!({
+            "type": "forgejo",
+            "label": "main",
+            "url": "not-a-url",
+            "token": "t"
+        })),
+    )
+    .await;
+
+    assert!(
+        status.is_client_error(),
+        "expected a 4xx for a SHACL-violating write, got {status}: {body}"
+    );
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("instanceUrl"),
+        "error body must name the violating field ('instanceUrl'), got: {message}"
+    );
+
+    // And the rejected write must not have landed: no connector stored for 'acme'.
+    let (status, body) = request(
+        &h.router,
+        Method::GET,
+        "/api/v1/companies/acme/connectors",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 0);
+}
+
+/// A connector write for a kind with no declaration (contreforts-config-api#13, case 2) still
+/// succeeds, going through the real validator rather than a synthetic one -- `pennylane` has no
+/// declaration anywhere in this workspace today.
+#[tokio::test]
+async fn undeclared_kind_write_still_succeeds_through_the_real_validator() {
+    let h = harness();
+    seed_company(&h.router, "acme").await;
+
+    let (status, _) = request(
+        &h.router,
+        Method::POST,
+        "/api/v1/companies/acme/connectors",
+        Some(json!({ "type": "pennylane", "token": "t", "base_url": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A valid connector write still succeeds and stores the same triples as before this issue --
+/// this is `set_and_list_a_single_instance_connector` and `every_connector_kind_round_trips`
+/// re-run with the real validator now wired in on every write; kept here as its own test so the
+/// "still succeeds" half of the acceptance criteria has a name of its own next to the
+/// "malformed write is rejected" test above.
+#[tokio::test]
+async fn valid_connector_write_still_succeeds_with_the_validator_wired_in() {
+    let h = harness();
+    seed_company(&h.router, "acme").await;
+
+    let (status, _) = request(
+        &h.router,
+        Method::POST,
+        "/api/v1/companies/acme/connectors",
+        Some(json!({
+            "type": "forgejo",
+            "label": "main",
+            "url": "https://git.example.com",
+            "token": "t"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = request(
+        &h.router,
+        Method::GET,
+        "/api/v1/companies/acme/connectors/forgejo?label=main",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["url"], "https://git.example.com");
+}
+
 #[tokio::test]
 async fn connectors_of_an_unknown_company_are_404() {
     let h = harness();
