@@ -11,7 +11,9 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{ConfigGraph, ConnectorConfig, MatrixConnectorConfig, SmtpConnectorConfig};
+use contreforts_kg::{
+    ConfigGraph, ConnectorConfig, ConnectorDeclarations, MatrixConnectorConfig, SmtpConnectorConfig,
+};
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;
@@ -44,9 +46,11 @@ async fn list_matrix(
     Path(slug): Path<String>,
 ) -> Result<Json<Vec<MatrixConnectorConfig>>, ApiError> {
     load_company(&state, &slug).await?;
+    // contreforts-kg#24 / contreforts-config-api#15: matrix is connector data, so this must
+    // resolve through the real declarations, not `none()`.
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_matrix_connectors(&slug))
+        .read_config(move |cfg| cfg.list_matrix_connectors(&slug))
         .await?;
     Ok(Json(items))
 }
@@ -71,9 +75,11 @@ async fn get_matrix(
     Path((slug, label)): Path<(String, String)>,
 ) -> Result<Json<MatrixConnectorConfig>, ApiError> {
     let (company, lookup) = (slug.clone(), label.clone());
+    // contreforts-kg#24 / contreforts-config-api#15: matrix is connector data, so this must
+    // resolve through the real declarations, not `none()`.
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_matrix_connector(&company, &lookup))
+        .read_config(move |cfg| cfg.get_matrix_connector(&company, &lookup))
         .await?
         .map(Json)
         .ok_or_else(|| {
@@ -95,9 +101,11 @@ async fn list_smtp(
     Path(slug): Path<String>,
 ) -> Result<Json<Vec<SmtpConnectorConfig>>, ApiError> {
     load_company(&state, &slug).await?;
+    // contreforts-kg#24 / contreforts-config-api#15: smtp is connector data, so this must
+    // resolve through the real declarations, not `none()`.
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_smtp_connectors(&slug))
+        .read_config(move |cfg| cfg.list_smtp_connectors(&slug))
         .await?;
     Ok(Json(items))
 }
@@ -125,9 +133,11 @@ async fn get_smtp(
     Path((slug, label)): Path<(String, String)>,
 ) -> Result<Json<SmtpConnectorConfig>, ApiError> {
     let (company, lookup) = (slug.clone(), label.clone());
+    // contreforts-kg#24 / contreforts-config-api#15: smtp is connector data, so this must
+    // resolve through the real declarations, not `none()`.
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_smtp_connector(&company, &lookup))
+        .read_config(move |cfg| cfg.get_smtp_connector(&company, &lookup))
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::NotFound(format!("smtp connector '{label}' for company '{slug}'")))
@@ -150,9 +160,14 @@ async fn remove_channel(
     label: String,
 ) -> Result<StatusCode, ApiError> {
     let (company, wanted_kind, wanted_label) = (slug.clone(), kind.to_string(), label.clone());
+    // contreforts-kg#24 / contreforts-config-api#15: `list_agents` queries hardcoded `core:`
+    // predicates only -- it never calls `connector_namespace` -- so no connector's declared
+    // namespace applies to this dependents check, unlike the matrix/smtp reads above.
     let dependents = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_agents(&company))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_agents(&company)
+        })
         .await?
         .into_iter()
         .filter(|a| {

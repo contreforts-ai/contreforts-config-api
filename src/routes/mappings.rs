@@ -16,7 +16,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use contreforts_kg::ConfigGraph;
+use contreforts_kg::{ConfigGraph, ConnectorDeclarations};
 
 use crate::dto::{GroupMapping, ResolvedCustomer, SetGroupMappingRequest};
 use crate::error::ApiError;
@@ -89,9 +89,20 @@ async fn list(
     Path((slug, connector, label)): Path<(String, String, String)>,
 ) -> Result<Json<Vec<GroupMapping>>, ApiError> {
     require_forge_connector(&state, &slug, &connector, &label).await?;
+    // contreforts-kg#24 / contreforts-config-api#15: `list_group_mappings` reads a separate
+    // "group mapping" entity (`namespaces::group_mapping_iri`) whose fields (`groupPath`,
+    // `mapsToCustomer`, `connectorType`, `connectorLabel`) are hardcoded `core:` predicates --
+    // `connector_type`/`connector_label` are stored as plain string *values*, never resolved
+    // through `connector_namespace`. So this stays correct with `none()` even though `connector`
+    // here is always `forgejo` or `gitlab` (forgejo already has a real declaration today) --
+    // `require_forge_connector` above is what actually checks the connector exists, and it goes
+    // through `ConfigService::list_connectors` (real declarations).
     let mappings = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_group_mappings(&slug, &connector, &label))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none())
+                .list_group_mappings(&slug, &connector, &label)
+        })
         .await?
         .into_iter()
         .map(|(group_path, customer_slug)| GroupMapping {
@@ -145,10 +156,13 @@ async fn resolve(
     Query(query): Query<GroupPathQuery>,
 ) -> Result<Json<ResolvedCustomer>, ApiError> {
     require_forge_connector(&state, &slug, &connector, &label).await?;
+    // contreforts-kg#24 / contreforts-config-api#15: same reasoning as `list` above --
+    // `get_customer_for_group` only reads the group-mapping entity's hardcoded `core:`
+    // predicates, never a connector's declared namespace.
     let customer_slug = state
         .service
         .read(move |store| {
-            ConfigGraph::new(store).get_customer_for_group(
+            ConfigGraph::new(store, ConnectorDeclarations::none()).get_customer_for_group(
                 &slug,
                 &connector,
                 &label,

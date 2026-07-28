@@ -12,7 +12,14 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{AgentConfig, ConfigGraph};
+use contreforts_kg::{AgentConfig, ConfigGraph, ConnectorDeclarations};
+
+// contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
+// `none()`. Agent-definition CRUD queries hardcoded `core:` predicates only -- it never calls
+// `connector_namespace` -- so no connector's declared namespace applies here. `set` below
+// already checks that a channel's connector actually exists via `state.service.list_connectors`
+// (real declarations, `ConfigService::read_config`), so the connector-touching part of this
+// route is already correct.
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;
@@ -39,7 +46,9 @@ async fn list(
     load_company(&state, &slug).await?;
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_agents(&slug))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_agents(&slug)
+        })
         .await?;
     Ok(Json(items))
 }
@@ -87,7 +96,9 @@ async fn get_one(
     let (company, lookup) = (slug.clone(), label.clone());
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_agent(&company, &lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).get_agent(&company, &lookup)
+        })
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::NotFound(format!("agent '{label}' for company '{slug}'")))
@@ -100,7 +111,9 @@ async fn remove(
     let (company, lookup) = (slug.clone(), label.clone());
     let exists = state
         .service
-        .read(move |store| ConfigGraph::new(store).get_agent(&company, &lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).get_agent(&company, &lookup)
+        })
         .await?;
     if exists.is_none() {
         return Err(ApiError::NotFound(format!(

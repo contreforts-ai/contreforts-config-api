@@ -11,7 +11,10 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{ConfigGraph, ConnectorConfig, VectorStoreConnectorConfig, VectorStoreKind};
+use contreforts_kg::{
+    ConfigGraph, ConnectorConfig, ConnectorDeclarations, VectorStoreConnectorConfig,
+    VectorStoreKind,
+};
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;
@@ -31,9 +34,11 @@ async fn list(
     Path(slug): Path<String>,
 ) -> Result<Json<Vec<VectorStoreConnectorConfig>>, ApiError> {
     load_company(&state, &slug).await?;
+    // contreforts-kg#24 / contreforts-config-api#15: vector_store is connector data, so this
+    // must resolve through the real declarations, not `none()`.
     let items = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_vector_store_connectors(&slug))
+        .read_config(move |cfg| cfg.list_vector_store_connectors(&slug))
         .await?;
     Ok(Json(items))
 }
@@ -84,10 +89,15 @@ async fn remove(
     // Refuse to orphan a knowledge base. Deleting the store its embeddings live
     // in would leave the KB pointing at nothing, and the error would not
     // surface until the next indexing or retrieval run.
+    // contreforts-kg#24 / contreforts-config-api#15: `list_knowledge_bases` queries hardcoded
+    // `core:` predicates only -- it never calls `connector_namespace` -- so no connector's
+    // declared namespace applies to this dependents check.
     let (company, target) = (slug.clone(), label.clone());
     let dependents = state
         .service
-        .read(move |store| ConfigGraph::new(store).list_knowledge_bases(&company))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).list_knowledge_bases(&company)
+        })
         .await?
         .into_iter()
         .filter(|kb| kb.vector_store_label == target)
@@ -113,9 +123,11 @@ pub(crate) async fn load(
     label: &str,
 ) -> Result<VectorStoreConnectorConfig, ApiError> {
     let (company, lookup) = (slug.to_string(), label.to_string());
+    // contreforts-kg#24 / contreforts-config-api#15: vector_store is connector data, so this
+    // must resolve through the real declarations, not `none()`.
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_vector_store_connector(&company, &lookup))
+        .read_config(move |cfg| cfg.get_vector_store_connector(&company, &lookup))
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("vector store '{label}' for company '{slug}'")))
 }

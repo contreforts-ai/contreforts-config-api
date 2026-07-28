@@ -8,7 +8,13 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{CompanyConfig, ConfigGraph};
+use contreforts_kg::{CompanyConfig, ConfigGraph, ConnectorDeclarations};
+
+// contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
+// `none()`. `list_companies`/`get_company` query only hardcoded `core:` predicates
+// (`config_graph.rs`'s Company CRUD never calls `connector_namespace`), so no connector's
+// declared namespace is ever in play here -- unlike most of this crate's other routes, this
+// stays true regardless of what C7 declares.
 
 use crate::dto::{CompanyResponse, CreateCompanyRequest, UpdateCompanyRequest};
 use crate::error::ApiError;
@@ -23,7 +29,7 @@ pub fn routes() -> Router<AppState> {
 async fn list(State(state): State<AppState>) -> Result<Json<Vec<CompanyConfig>>, ApiError> {
     let companies = state
         .service
-        .read(|store| ConfigGraph::new(store).list_companies())
+        .read(|store| ConfigGraph::new(store, ConnectorDeclarations::none()).list_companies())
         .await?;
     Ok(Json(companies))
 }
@@ -52,7 +58,9 @@ async fn create(
         let slug = slug.clone();
         state
             .service
-            .read(move |store| ConfigGraph::new(store).get_company(&slug))
+            .read(move |store| {
+                ConfigGraph::new(store, ConnectorDeclarations::none()).get_company(&slug)
+            })
             .await?
     };
     if existing.is_some() {
@@ -112,7 +120,9 @@ pub(crate) async fn load_company(state: &AppState, slug: &str) -> Result<Company
     let lookup = slug.to_string();
     state
         .service
-        .read(move |store| ConfigGraph::new(store).get_company(&lookup))
+        .read(move |store| {
+            ConfigGraph::new(store, ConnectorDeclarations::none()).get_company(&lookup)
+        })
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("company '{slug}'")))
 }

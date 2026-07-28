@@ -1,7 +1,7 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde_json::json;
 
-use contreforts_kg::ConfigGraph;
+use contreforts_kg::{ConfigGraph, ConnectorDeclarations};
 
 use crate::state::AppState;
 
@@ -24,7 +24,10 @@ async fn healthz() -> Json<serde_json::Value> {
 async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
     match state
         .service
-        .read(|store| ConfigGraph::new(store).list_companies())
+        // contreforts-kg#24 / contreforts-config-api#15: this probe only exercises
+        // `list_companies`, which queries hardcoded `core:` predicates -- no connector
+        // namespace is ever in play here, so `none()` is correct.
+        .read(|store| ConfigGraph::new(store, ConnectorDeclarations::none()).list_companies())
         .await
     {
         Ok(_) => (StatusCode::OK, Json(json!({ "status": "ready" }))),
