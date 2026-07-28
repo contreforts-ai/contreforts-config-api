@@ -80,27 +80,57 @@
 //!   - [`NoSuchKind::UnknownKind`] -- not in [`KNOWN_KINDS`] at all, feature question
 //!     or not. Stale config, or a typo.
 //!
-//! ## Design decision 3: registry keys and the product graph's connectors are the
-//! same set by construction
+//! ## Design decision 3: registry keys and the product graph's connectors are checked
+//! from both sides, not asserted equal (revised by
+//! contreforts/contreforts-config-api#11)
 //!
-//! [`KNOWN_KINDS`]'s single entry today, and [`real_builders`]'s single `#[cfg]`-gated
-//! push, both key off the literal Cargo feature name `"forgejo"` -- the same feature
-//! `build.rs`'s own `CONNECTORS` table (in this crate's `build.rs`) reads via
-//! `CARGO_FEATURE_FORGEJO` to decide whether `contreforts-connector-forgejo`
-//! contributes to [`crate::PRODUCT_GRAPH_TTL`] at all. Because all three reads
-//! resolve to the same underlying Cargo feature flag for a given build, the registry's
-//! key set and the product graph's contributor set cannot diverge *for a fixed set of
-//! Cargo features* -- but nothing in the type system stops a future edit from adding a
-//! connector to one of the three places and not the other two by accident. That is
-//! exactly what [`tests::registered_kinds_match_product_graph_contributors`] exists to
-//! catch: it compares [`registered_kinds`] against [`crate::CONTRIBUTORS`] for
-//! whatever feature set the current test binary was actually built with, every time
-//! `cargo test` runs.
+//! This module used to assert that [`registered_kinds`] and [`crate::CONTRIBUTORS`]
+//! were the *identical* set, on the grounds that [`KNOWN_KINDS`]'s single entry today,
+//! [`real_builders`]'s single `#[cfg]`-gated push, and `build.rs`'s own `CONNECTORS`
+//! table all key off the same literal Cargo feature name `"forgejo"`, read via
+//! `CARGO_FEATURE_FORGEJO` -- three independent mechanisms that, for a fixed set of
+//! Cargo features, could only disagree by accident.
 //!
-//! `contreforts-connector-stalwart` does not implement `ContrefortsConnector`
-//! (contreforts/contreforts-config-api#6's issue text, verified against its own
-//! source) and so never appears in [`KNOWN_KINDS`], [`real_builders`], or any test
-//! here.
+//! **That equality stops being true the moment a connector's configuration is stored
+//! in the product graph without this crate being able to construct it** --
+//! `contreforts-connector-stalwart` is exactly this: it has a `ConnectorDescriptor` in
+//! `contreforts-kg` (so its config is validated and stored like any other), but does
+//! not implement `ContrefortsConnector` at all (contreforts/contreforts-config-api#6's
+//! issue text, verified against its own source), and depends on `contreforts-kg`, so
+//! this crate could not construct it even if the trait existed. Giving it a
+//! declaration (out of scope here -- that is C7 of the bootstrap epic,
+//! contreforts/contreforts-workspace#20) would add it to [`crate::CONTRIBUTORS`] with
+//! no [`real_builders`] entry to match, and the old strict equality would fail --
+//! correctly, but for a case that is not a bug.
+//!
+//! The replacement is **not** "contributors may contain extra kinds", which is the
+//! failure mode this epic has hit repeatedly: a forgotten [`real_builders`] entry and a
+//! kind that legitimately has no builder must stay distinguishable, or the whole check
+//! stops catching the bug it exists for. Instead, [`check_registry_and_contributors_agree`]
+//! checks three things, none inferred from the others:
+//!
+//!   - every registry kind ([`registered_kinds`]'s keys) is a contributor -- unchanged,
+//!     still strict. A builder for a kind whose declaration never landed, or was
+//!     removed, is a bug in this crate's wiring.
+//!   - every contributor that is **not** a registry kind must be one this crate has
+//!     **positively declared** declaration-only -- `assemble::DECLARATION_ONLY_KINDS`,
+//!     alongside [`KNOWN_KINDS`] here and `CONNECTORS` in `build.rs` as this crate's
+//!     third piece of connector wiring. Never inferred from [`real_builders`] simply
+//!     having no entry: that inference is precisely what would make a forgotten entry
+//!     indistinguishable from a deliberate one.
+//!   - no kind declared declaration-only may itself have a registry builder -- the
+//!     statement and a builder existing are a direct contradiction, caught rather than
+//!     silently letting the builder win.
+//!
+//! [`tests::registered_kinds_match_product_graph_contributors`] runs this against the
+//! real [`registered_kinds`], [`crate::CONTRIBUTORS`] and `assemble::DECLARATION_ONLY_KINDS`
+//! for whatever feature set the current test binary was built with, every time `cargo
+//! test` runs -- exactly as the old strict-equality test did. Because
+//! `DECLARATION_ONLY_KINDS` is empty today (no declaration-only connector has landed
+//! yet), that real-data test cannot exercise any of the three failure modes; see this
+//! module's own `tests` for the synthetic tables that do, the same way
+//! [`SYNTHETIC_KNOWN`] exists so design decision 2's three `NoSuchKind` cases don't
+//! need the real tables to be broken to be tested.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -414,27 +444,206 @@ pub fn registered_kinds() -> Vec<&'static str> {
     real_builders().into_iter().map(|(k, _)| k).collect()
 }
 
+/// The three-way check design decision 3 (revised) describes: registry kinds, product
+/// graph contributors and this crate's positive declaration-only statements, checked
+/// pairwise so none of the three failure modes can be inferred away by another.
+///
+/// Every argument is a plain slice, not [`registered_kinds`] / [`crate::CONTRIBUTORS`]
+/// / `assemble::DECLARATION_ONLY_KINDS` read directly -- the same reason [`resolve`]
+/// takes `known`/`builders` as parameters rather than reading [`KNOWN_KINDS`] /
+/// [`real_builders`] itself: so tests can drive every failure mode with a synthetic
+/// table, without needing a real declaration-only connector (there is none yet) or a
+/// real drift between the tables (which would mean this test suite is already
+/// failing) to exist first. [`tests::registered_kinds_match_product_graph_contributors`]
+/// is the one caller that passes the real data; everything else in this module's own
+/// tests passes synthetic data.
+///
+/// Every error names the kind and which of the three checks it failed, so a real
+/// failure here is actionable without reading this function's source.
+///
+/// `#[cfg(test)]`: unlike [`resolve`], this has no production caller -- it is a
+/// build-time consistency check between this crate's own tables, meaningful only to
+/// `cargo test`, the same way the strict-equality check this replaces used to live
+/// entirely inline inside its one test rather than as a standalone function.
+#[cfg(test)]
+fn check_registry_and_contributors_agree(
+    registry_kinds: &[&str],
+    graph_kinds: &[&str],
+    declaration_only_kinds: &[&str],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    // Unchanged direction of the old strict-equality check: a registry builder for a
+    // kind that never contributed to the product graph at all is a bug in this
+    // crate's wiring (a stale KNOWN_KINDS/real_builders entry, most likely).
+    for kind in registry_kinds {
+        if !graph_kinds.contains(kind) {
+            errors.push(format!(
+                "'{kind}' has a registry builder (real_builders) but is not a product-graph \
+                 contributor -- its declaration is missing, or its contributor entry was \
+                 removed without removing the matching builder"
+            ));
+        }
+    }
+
+    // The check this issue exists for: a contributor with no registry builder must be
+    // positively declared declaration-only, never assumed to be from the builder's
+    // mere absence -- that assumption is exactly what would make a forgotten
+    // real_builders() entry indistinguishable from a deliberate one.
+    for kind in graph_kinds {
+        if !registry_kinds.contains(kind) && !declaration_only_kinds.contains(kind) {
+            errors.push(format!(
+                "'{kind}' is a product-graph contributor with no registry builder, and this \
+                 crate has not declared it declaration-only (assemble::DECLARATION_ONLY_KINDS) \
+                 -- likely a forgotten real_builders() entry; if '{kind}' truly has no builder \
+                 by design, add it to DECLARATION_ONLY_KINDS instead"
+            ));
+        }
+    }
+
+    // The direct contradiction: a kind stated declaration-only must never also have a
+    // registry builder -- otherwise the statement itself would be false.
+    for kind in declaration_only_kinds {
+        if registry_kinds.contains(kind) {
+            errors.push(format!(
+                "'{kind}' is declared declaration-only (assemble::DECLARATION_ONLY_KINDS) but \
+                 also has a registry builder -- a declaration-only kind must never have one; \
+                 either the declaration-only statement is stale, or the builder should not exist"
+            ));
+        }
+    }
+
+    errors
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(feature = "forgejo")]
     use contreforts_connector_forgejo::{ForgejoConfig, ForgejoConnector};
 
-    // ── the same-set-by-construction guarantee (design note 3) ──────────────────
+    // ── design note 3 (revised, contreforts/contreforts-config-api#11): registry
+    // kinds and product graph contributors checked from both sides, against the real
+    // tables ─────────────────────────────────────────────────────────────────────
 
     #[test]
     fn registered_kinds_match_product_graph_contributors() {
-        // Both driven by the same Cargo feature flags, through two independent
-        // mechanisms (`real_builders`'s `#[cfg]` here, `CONTRIBUTORS`'s `build.rs`
-        // env-var read) that could in principle drift. This is the test that would
-        // catch it, for whatever feature set this build actually has.
-        let mut registry_kinds = registered_kinds();
-        let mut graph_kinds: Vec<&str> = crate::CONTRIBUTORS.iter().map(|c| c.kind).collect();
-        registry_kinds.sort_unstable();
-        graph_kinds.sort_unstable();
-        assert_eq!(
-            registry_kinds, graph_kinds,
-            "registry kinds and product graph contributors must be the identical set"
+        // Real registry kinds, real product-graph contributors, and this crate's real
+        // declaration-only statements, run through the same three-way check as the
+        // synthetic tests below. `DECLARATION_ONLY_KINDS` is empty today (no
+        // declaration-only connector has landed yet), so in practice this is still
+        // exactly the old strict-equality check for whatever feature set this build
+        // actually has -- but it is no longer *only* that check, and the day a
+        // declaration-only connector lands, this keeps working without editing this
+        // test.
+        let registry_kinds = registered_kinds();
+        let graph_kinds: Vec<&str> = crate::CONTRIBUTORS.iter().map(|c| c.kind).collect();
+        let errors = check_registry_and_contributors_agree(
+            &registry_kinds,
+            &graph_kinds,
+            crate::assemble::DECLARATION_ONLY_KINDS,
+        );
+        assert!(
+            errors.is_empty(),
+            "registry kinds and product graph contributors disagree:\n{}",
+            errors.join("\n")
+        );
+    }
+
+    // ── the same check, driven by synthetic tables -- contreforts/contreforts-config-api#11
+    // is explicit that a check only ever exercised by passing input is not tested, and
+    // no real declaration-only connector exists yet to exercise these with real data
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn matching_registry_and_contributors_with_no_declaration_only_kinds_passes() {
+        // The base case, equivalent to the old strict-equality check: identical sets,
+        // nothing declared declaration-only, must pass.
+        let errors = check_registry_and_contributors_agree(&["forgejo"], &["forgejo"], &[]);
+        assert!(errors.is_empty(), "got: {errors:?}");
+    }
+
+    #[test]
+    fn a_declaration_only_contributor_not_in_the_registry_passes() {
+        // Scenario 1: "stalwart" is a contributor (its config is stored) but has no
+        // registry builder -- and is positively declared declaration-only. This must
+        // pass: it is exactly the legitimate case #11 makes room for.
+        let errors = check_registry_and_contributors_agree(
+            &["forgejo"],
+            &["forgejo", "stalwart"],
+            &["stalwart"],
+        );
+        assert!(errors.is_empty(), "got: {errors:?}");
+    }
+
+    #[test]
+    fn a_declaration_only_contributor_with_a_registry_builder_anyway_fails() {
+        // Scenario 2: mutation of the passing case above -- "stalwart" is still
+        // declared declaration-only, but now also has a registry builder. That is a
+        // direct contradiction and must fail, naming "stalwart".
+        let errors = check_registry_and_contributors_agree(
+            &["forgejo", "stalwart"],
+            &["forgejo", "stalwart"],
+            &["stalwart"],
+        );
+        assert_eq!(errors.len(), 1, "got: {errors:?}");
+        assert!(errors[0].contains("stalwart"), "got: {errors:?}");
+    }
+
+    #[test]
+    fn a_constructible_kind_with_no_builder_fails() {
+        // Scenario 3: mutation of the first passing case -- "stalwart" is a
+        // contributor with no registry builder, but this time it is NOT declared
+        // declaration-only. This is the exact hazard the issue exists to catch: a
+        // forgotten real_builders() entry, indistinguishable from a legitimate
+        // declaration-only kind unless this check is run. Must fail, naming
+        // "stalwart", and must NOT be confused with the registry-kinds-missing
+        // direction (that failure is the next test).
+        let errors =
+            check_registry_and_contributors_agree(&["forgejo"], &["forgejo", "stalwart"], &[]);
+        assert_eq!(errors.len(), 1, "got: {errors:?}");
+        assert!(errors[0].contains("stalwart"), "got: {errors:?}");
+        assert!(
+            errors[0].contains("forgotten"),
+            "must point at the likely cause; got: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_registry_kind_missing_from_contributors_still_fails() {
+        // The unchanged direction of the old strict-equality check: a registry
+        // builder for a kind that never contributed to the product graph at all.
+        // Mutation: from the matching base case, add a registry-only "ghost" kind.
+        let errors =
+            check_registry_and_contributors_agree(&["forgejo", "ghost"], &["forgejo"], &[]);
+        assert_eq!(errors.len(), 1, "got: {errors:?}");
+        assert!(errors[0].contains("ghost"), "got: {errors:?}");
+    }
+
+    #[test]
+    fn the_three_failure_modes_are_independent_and_can_all_fire_together() {
+        // Not just "each failure mode has its own test" -- all three must be able to
+        // fire in the same call, each naming its own kind, none masking another.
+        let errors = check_registry_and_contributors_agree(
+            // "ghost": registry kind, not a contributor.
+            // "stalwart": declared declaration-only, but also has a builder.
+            &["forgejo", "ghost", "stalwart"],
+            // "visio": contributor, no builder, not declared declaration-only.
+            &["forgejo", "stalwart", "visio"],
+            &["stalwart"],
+        );
+        assert_eq!(errors.len(), 3, "got: {errors:?}");
+        assert!(
+            errors.iter().any(|e| e.contains("ghost")),
+            "got: {errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("stalwart")),
+            "got: {errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("visio")),
+            "got: {errors:?}"
         );
     }
 
