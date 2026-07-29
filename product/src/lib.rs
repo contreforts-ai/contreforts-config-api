@@ -174,4 +174,36 @@ mod tests {
         assert!(PRODUCT_GRAPH_TRIPLE_COUNT > 0);
         assert!(PRODUCT_GRAPH_TTL.contains("forgejo"));
     }
+
+    #[cfg(feature = "stalwart")]
+    #[test]
+    // Same reasoning as `forgejo_feature_on_contributes_to_the_product_graph` above
+    // for the `> 0` assertion on a build.rs-generated const.
+    #[allow(clippy::assertions_on_constants)]
+    fn stalwart_feature_on_contributes_to_the_product_graph() {
+        // contreforts/contreforts-config-api#17: stalwart is the first
+        // declaration-only contributor -- its declaration is still assembled into
+        // the product graph and its stored configuration is still validated, even
+        // though `registry::build("stalwart", ..)` can never construct one (see
+        // `registry.rs`'s `NoSuchKind::DeclarationOnly`).
+        assert!(
+            CONTRIBUTORS
+                .iter()
+                .any(|c| c.crate_name == "contreforts-connector-stalwart"),
+            "with the stalwart feature enabled, contreforts-connector-stalwart must \
+             appear in CONTRIBUTORS; got: {CONTRIBUTORS:?}"
+        );
+        let stalwart = CONTRIBUTORS
+            .iter()
+            .find(|c| c.kind == "stalwart")
+            .expect("stalwart contributor present");
+        assert_eq!(stalwart.category, Some("sidecar"));
+        // Stalwart's declaration.ttl annotates four contreforts:configFields
+        // (contreforts-config-api#17's own verified inventory) -- present in
+        // CONTRIBUTORS even though nothing in this crate ever reads them for
+        // stalwart, since it has no registry builder to feed them to.
+        assert_eq!(stalwart.config_fields.len(), 4);
+        assert!(PRODUCT_GRAPH_TRIPLE_COUNT > 0);
+        assert!(PRODUCT_GRAPH_TTL.contains("stalwart"));
+    }
 }

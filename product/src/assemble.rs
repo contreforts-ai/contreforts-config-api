@@ -345,14 +345,13 @@ fn check_graph_not_vacuously_empty(
 /// the registry fails; a kind listed here that *does* have a registry builder anyway
 /// also fails, as a direct contradiction).
 ///
-/// Empty today: the only connector with a declaration is `forgejo`
-/// (contreforts/contreforts-config-api#11's verified inventory), and forgejo is
-/// constructible. `contreforts-connector-stalwart` is the first real case -- it has a
-/// `ConnectorDescriptor` in `contreforts-kg` but implements no `ContrefortsConnector`
-/// -- and belongs here once its declaration lands (C7 of the bootstrap epic,
-/// contreforts/contreforts-workspace#20); writing that declaration is explicitly out
-/// of scope for this issue.
-pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &[];
+/// `"stalwart"` is the first entry (contreforts/contreforts-config-api#17):
+/// `contreforts-connector-stalwart` has a `ConnectorDescriptor` in `contreforts-kg`
+/// (so its config is validated and stored like any other) but implements no
+/// `ContrefortsConnector` at all, and depends on `contreforts-kg`, so this crate
+/// could not construct one even if the trait existed. `forgejo`, the only other
+/// connector with a declaration, is constructible and does not belong here.
+pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart"];
 
 /// Part 3's third completeness lint (contreforts/contreforts-config-api#9, narrowed by
 /// #11): closes the gap contreforts-core#16's own D15 rule 2 narrowing left open
@@ -840,9 +839,12 @@ mod tests {
     }
 
     // ── contreforts/contreforts-config-api#11: the D15 narrowing to constructible
-    // kinds only -- exercised with synthetic kinds, since no real declaration-only
-    // connector exists yet (forgejo is the only real declaration, and it is
-    // constructible) ───────────────────────────────────────────────────────────
+    // kinds only -- exercised with synthetic kinds rather than the real "stalwart"
+    // contributor (contreforts/contreforts-config-api#17), deliberately: stalwart's
+    // real declaration annotates four contreforts:configFields, so the real-data
+    // path through `run()` would pass whether or not this narrowing works at all --
+    // it is these synthetic, zero-configField cases that actually exercise it
+    // ───────────────────────────────────────────────────────────────────────────
 
     #[test]
     fn a_declaration_only_contributor_naming_zero_config_fields_passes() {

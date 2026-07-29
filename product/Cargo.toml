@@ -18,6 +18,15 @@ default = []
 # contributes nothing is exactly the untruthfulness this crate exists to
 # prevent (contreforts/contreforts-config-api#4).
 forgejo = ["dep:contreforts-connector-forgejo"]
+# contreforts-connector-stalwart#16 gave Stalwart its own `links` key and
+# `build.rs`, so it can contribute a declaration the same way forgejo
+# does -- but it is the first DECLARATION-ONLY connector (see
+# `DECLARATION_ONLY_KINDS` in src/assemble.rs): it does not implement
+# `ContrefortsConnector` and depends on `contreforts-kg`, so this crate
+# could never build one through `registry::build` even if it did. Its
+# stored configuration is still validated against its declaration, which
+# is why this feature exists at all (contreforts/contreforts-config-api#17).
+stalwart = ["dep:contreforts-connector-stalwart"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -27,6 +36,12 @@ forgejo = ["dep:contreforts-connector-forgejo"]
 # again empirically against contreforts-connector-forgejo#9). See
 # build.rs's own doc comment for the mechanism.
 contreforts-connector-forgejo = { path = "../../contreforts-connector-forgejo", optional = true }
+# Declaration-only (see the `stalwart` feature above and
+# `DECLARATION_ONLY_KINDS` in src/assemble.rs) -- still an ordinary
+# optional dependency, not a [build-dependencies] entry, for the identical
+# `DEP_CONTREFORTS_CONNECTOR_STALWART_TTL_PATH` propagation reason as
+# contreforts-connector-forgejo above.
+contreforts-connector-stalwart = { path = "../../contreforts-connector-stalwart", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,
