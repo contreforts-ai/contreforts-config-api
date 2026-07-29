@@ -245,6 +245,52 @@ impl std::error::Error for BuildError {}
 /// small JSON round-trip per connector construction, which is not on any hot path
 /// in this crate.
 ///
+/// ## contreforts/contreforts-config-api#19: dotted `configField`s, for nested config
+///
+/// Added the moment a connector's own config type nests -- `CaldavConfig.auth` and
+/// `O365Config.auth` are both a `#[serde(tag = "type", rename_all = "snake_case")]`
+/// enum, not `#[serde(flatten)]`, so the JSON they deserialize from is nested
+/// (`{"auth": {"type": "basic", ...}}`), and the flat object this function built
+/// before #19 could never produce that shape. A `configField` may now contain one
+/// `.`, e.g. `"auth.username"`, which builds a nested object instead of a flat key
+/// with a literal dot in it.
+///
+/// **Only one level of nesting is supported.** Every dotted `configField` any
+/// connector's declaration actually needs today -- checked against CalDAV's and
+/// O365's real config types, not assumed, per #19's own issue text -- is exactly one
+/// level deep (`auth.username`, never `auth.foo.bar`). Generalising to arbitrary
+/// depth before a second level is ever needed would be exactly the speculative
+/// generality this module's other design decisions argue against elsewhere in this
+/// file (see [`KNOWN_KINDS`]'s doc comment on not adding an entry before a connector
+/// is constructible). `config_field_name.split_once('.')` is the concrete choice:
+/// it splits on the *first* dot only, so a hypothetical `"a.b.c"` would build
+/// `{"a": {"b.c": ...}}` -- a literal dot inside the leaf key -- rather than a
+/// second level of nesting. If a future connector genuinely needs two levels, this
+/// is the one place to extend, and this function's own tests should gain a case
+/// proving it before the split changes.
+///
+/// **Conflicts are new with dotted paths and must never be resolved silently.** Two
+/// declared `configField`s can now disagree about the same JSON path in a way flat
+/// keys never could: one names a path a plain value (`"auth"`) while another names
+/// it, or a child of it, a nested object (`"auth.username"`). `flat_owner` and
+/// `nested_owner` below record, per top-level key, which declared property/
+/// `configField` first wrote to it which way, purely so a conflict's error can name
+/// both offenders -- `object` itself is the only state construction needs. A
+/// conflict fails the build outright, before any deserialization is attempted.
+/// contreforts/contreforts-core#16's rule 1 lint already rejects two property shapes
+/// naming the *identical* `configField` string, but compares whole strings and does
+/// not see `"auth"` and `"auth.username"` as related at all -- this function is the
+/// only place today that catches this shape of conflict. Whether rule 1 should be
+/// extended to catch it earlier, at declaration-lint time, in `contreforts-declaration`,
+/// is a question for that repo -- out of scope here, see the PR description for #19.
+///
+/// **Part 4's existence check also walks one dot now** ([`config_field_exists`]),
+/// for the same reason it was added in the first place: a `configField` of
+/// `"auth.typo"` must be caught as naming no real field exactly as a flat typo
+/// already was, not exempted from the one guard that exists to catch it, and not
+/// falsely rejected by looking for a literal top-level key `"auth.typo"` that a
+/// correct nested annotation would never produce either.
+///
 /// `#[cfg(feature = "forgejo")]`, matching the one connector that calls it today
 /// (`build_forgejo`, below) -- the same reason `require_field` carried this gate
 /// before this issue. A second connector's own `#[cfg(feature = "...")]`-gated
@@ -272,16 +318,78 @@ where
     }
 
     let mut object = serde_json::Map::with_capacity(config_fields.len());
+    // Per top-level key, which declared property/configField first wrote to it as a
+    // plain value ("auth") vs. as the parent of a nested object ("auth.username") --
+    // #19, Part 2. Conflict detection and error messages only; `object` is the only
+    // state construction itself needs.
+    let mut flat_owner: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut nested_owner: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+
     for (declared_name, config_field_name) in config_fields {
-        let value = fields.get(*declared_name).ok_or_else(|| {
+        let declared_name = *declared_name;
+        let config_field_name = *config_field_name;
+        let value = fields.get(declared_name).ok_or_else(|| {
             BuildError(format!(
                 "{kind}: field map is missing '{declared_name}', which its declaration requires"
             ))
         })?;
-        object.insert(
-            (*config_field_name).to_string(),
-            serde_json::Value::String(value.clone()),
-        );
+
+        // #19, Part 1: split on the *first* dot only -- one level of nesting, see
+        // this function's doc comment above for why.
+        match config_field_name.split_once('.') {
+            None => {
+                if let Some((other_declared, other_field)) = nested_owner.get(config_field_name) {
+                    return Err(BuildError(format!(
+                        "{kind}: contreforts:configField \"{config_field_name}\" (declared on \
+                         property \"{declared_name}\") conflicts with \"{other_field}\" \
+                         (declared on property \"{other_declared}\") -- one names \
+                         \"{config_field_name}\" a plain value, the other a nested object under \
+                         it; contreforts-product will not silently pick one"
+                    )));
+                }
+                flat_owner.insert(config_field_name, (declared_name, config_field_name));
+                object.insert(
+                    config_field_name.to_string(),
+                    serde_json::Value::String(value.clone()),
+                );
+            }
+            Some((outer, inner)) => {
+                if let Some((other_declared, other_field)) = flat_owner.get(outer) {
+                    return Err(BuildError(format!(
+                        "{kind}: contreforts:configField \"{config_field_name}\" (declared on \
+                         property \"{declared_name}\") conflicts with \"{other_field}\" \
+                         (declared on property \"{other_declared}\") -- one names \"{outer}\" a \
+                         nested object, the other a plain value; contreforts-product will not \
+                         silently pick one"
+                    )));
+                }
+                nested_owner
+                    .entry(outer)
+                    .or_insert((declared_name, config_field_name));
+                let entry = object
+                    .entry(outer.to_string())
+                    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+                match entry {
+                    serde_json::Value::Object(inner_map) => {
+                        inner_map
+                            .insert(inner.to_string(), serde_json::Value::String(value.clone()));
+                    }
+                    _ => {
+                        // Unreachable given the flat_owner check just above: the only way
+                        // `entry` is not already an object is if a flat write to `outer`
+                        // landed here first, which that check refuses. Defensive, not a
+                        // real code path -- fails loudly rather than assuming.
+                        return Err(BuildError(format!(
+                            "{kind}: contreforts:configField \"{config_field_name}\" (declared \
+                             on property \"{declared_name}\") expects \"{outer}\" to be a \
+                             nested object, but it was already written some other way -- this \
+                             should be unreachable given the checks above; this is a bug in \
+                             contreforts-product, not a configuration problem"
+                        )));
+                    }
+                }
+            }
+        }
     }
 
     let config: C = serde_json::from_value(serde_json::Value::Object(object))
@@ -289,7 +397,8 @@ where
 
     // Part 4: `serde_json::to_value` on the constructed config recovers C's real
     // field names -- a configField naming anything else is a typo the connector
-    // will otherwise silently never see.
+    // will otherwise silently never see. #19: walks one dot, same depth the
+    // construction above supports, via `config_field_exists`.
     let real_fields = serde_json::to_value(&config)
         .ok()
         .and_then(|v| match v {
@@ -298,7 +407,7 @@ where
         })
         .unwrap_or_default();
     for (declared_name, config_field_name) in config_fields {
-        if !real_fields.contains_key(*config_field_name) {
+        if !config_field_exists(&real_fields, config_field_name) {
             return Err(BuildError(format!(
                 "{kind}: contreforts:configField \"{config_field_name}\" (declared on property \
                  \"{declared_name}\") names no field on {kind}'s runtime config struct -- check \
@@ -310,6 +419,29 @@ where
     ctor(&config)
         .map(|c| Box::new(c) as Box<dyn ContrefortsConnector>)
         .map_err(|e| BuildError(format!("{kind}: {e}")))
+}
+
+/// Whether `configField` names a real field on `real` -- `serde_json::to_value`'d
+/// off a connector's actual constructed config, per [`build_generic`]'s Part 4.
+/// Walks one dot, matching the one level of nesting [`build_generic`]'s own
+/// construction supports (see that function's doc comment): a flat `configField` is
+/// a direct key lookup; a dotted one requires the outer key to itself be a JSON
+/// object and the inner key to be one of its keys. A missing outer key, an outer key
+/// present but not an object, or a missing inner key all mean the annotation names
+/// nothing real.
+#[cfg(feature = "forgejo")]
+fn config_field_exists(
+    real: &serde_json::Map<String, serde_json::Value>,
+    config_field_name: &str,
+) -> bool {
+    match config_field_name.split_once('.') {
+        None => real.contains_key(config_field_name),
+        Some((outer, inner)) => real
+            .get(outer)
+            .and_then(|v| v.as_object())
+            .map(|inner_map| inner_map.contains_key(inner))
+            .unwrap_or(false),
+    }
 }
 
 /// forgejo's table entry -- design decision 1 above. Names only its config type,
@@ -994,6 +1126,240 @@ mod tests {
         assert!(
             connector.is_ok(),
             "a configField naming a real struct field must be accepted: {:?}",
+            connector.err()
+        );
+    }
+
+    // ── contreforts/contreforts-config-api#19, Part 1: a dotted configField builds
+    // a nested object, and a tagged-enum discriminator field ("auth.type") selects
+    // the right variant end to end. Mirrors CaldavAuth's real shape --
+    // `#[serde(tag = "type", rename_all = "snake_case")]` -- rather than a
+    // simplified struct, per the issue's own testing note: the tag is what makes
+    // the discriminator work, and a simplified fixture would not prove it. ────────
+
+    #[cfg(feature = "forgejo")]
+    #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum SyntheticAuth {
+        Basic { username: String, password: String },
+        Bearer { token: String },
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SyntheticNestedConfig {
+        url: String,
+        auth: SyntheticAuth,
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn a_dotted_config_field_builds_a_nested_object_and_selects_a_tagged_enum_variant() {
+        // "auth.type" -> "basic" is the discriminator: contreforts-kg already stores
+        // it as exactly serde's rename_all = "snake_case" variant name (per the
+        // issue's own table), so it needs no translation here -- it is an ordinary
+        // declared field like any other.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredUrl".to_string(), "https://example.com".to_string());
+        fields.insert("declaredAuthType".to_string(), "basic".to_string());
+        fields.insert("declaredUsername".to_string(), "alice".to_string());
+        fields.insert("declaredPassword".to_string(), "s3cret".to_string());
+
+        let connector = build_generic::<SyntheticNestedConfig, ForgejoConnector>(
+            "synthetic-nested",
+            &fields,
+            &[
+                ("declaredUrl", "url"),
+                ("declaredAuthType", "auth.type"),
+                ("declaredUsername", "auth.username"),
+                ("declaredPassword", "auth.password"),
+            ],
+            |config| {
+                assert_eq!(config.url, "https://example.com");
+                assert_eq!(
+                    config.auth,
+                    SyntheticAuth::Basic {
+                        username: "alice".to_string(),
+                        password: "s3cret".to_string(),
+                    }
+                );
+                ForgejoConnector::new(&ForgejoConfig::new("https://git.example.com", "tok"))
+            },
+        );
+        assert!(
+            connector.is_ok(),
+            "a dotted configField must deserialize into a nested tagged enum: {:?}",
+            connector.err()
+        );
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn the_tagged_enum_discriminator_selects_the_other_variant_too() {
+        // Same synthetic type, the opposite variant -- proves "auth.type" really
+        // drives which variant gets selected, rather than Basic simply happening to
+        // be first / a default.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredUrl".to_string(), "https://example.com".to_string());
+        fields.insert("declaredAuthType".to_string(), "bearer".to_string());
+        fields.insert("declaredToken".to_string(), "tok-123".to_string());
+
+        let connector = build_generic::<SyntheticNestedConfig, ForgejoConnector>(
+            "synthetic-nested-bearer",
+            &fields,
+            &[
+                ("declaredUrl", "url"),
+                ("declaredAuthType", "auth.type"),
+                ("declaredToken", "auth.token"),
+            ],
+            |config| {
+                assert_eq!(
+                    config.auth,
+                    SyntheticAuth::Bearer {
+                        token: "tok-123".to_string(),
+                    }
+                );
+                ForgejoConnector::new(&ForgejoConfig::new("https://git.example.com", "tok"))
+            },
+        );
+        assert!(connector.is_ok(), "got: {:?}", connector.err());
+    }
+
+    // ── Part 2: two configFields disagreeing about the same path -- a plain value
+    // and a nested object -- must fail loudly, naming both offenders, from either
+    // write order ─────────────────────────────────────────────────────────────────
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn a_flat_config_field_then_a_nested_child_of_it_is_a_conflict() {
+        // Mutation of the passing nested-construction test above: "declaredAuth" now
+        // also names plain "auth", alongside "declaredUsername" naming
+        // "auth.username" -- a value and an object at the same path.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredAuth".to_string(), "flat-value".to_string());
+        fields.insert("declaredUsername".to_string(), "alice".to_string());
+
+        let err = build_generic::<SyntheticNestedConfig, ForgejoConnector>(
+            "synthetic-conflict",
+            &fields,
+            &[
+                ("declaredAuth", "auth"),
+                ("declaredUsername", "auth.username"),
+            ],
+            |_| -> Result<ForgejoConnector, ConnectorError> {
+                panic!("constructor must not run once a conflict is detected")
+            },
+        )
+        .err()
+        .expect("a plain value and a nested object at the same path must conflict");
+
+        let message = err.to_string();
+        assert!(message.contains("\"auth\""), "got: {message}");
+        assert!(message.contains("\"auth.username\""), "got: {message}");
+        assert!(message.contains("declaredAuth"), "got: {message}");
+        assert!(message.contains("declaredUsername"), "got: {message}");
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn a_nested_config_field_then_a_flat_write_to_its_parent_is_also_a_conflict() {
+        // The reverse order of the test above -- the nested write arrives first in
+        // config_fields, proving the check catches the conflict from either
+        // direction, not only when the flat write happens to come first.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredUsername".to_string(), "alice".to_string());
+        fields.insert("declaredAuth".to_string(), "flat-value".to_string());
+
+        let err = build_generic::<SyntheticNestedConfig, ForgejoConnector>(
+            "synthetic-conflict-reversed",
+            &fields,
+            &[
+                ("declaredUsername", "auth.username"),
+                ("declaredAuth", "auth"),
+            ],
+            |_| -> Result<ForgejoConnector, ConnectorError> {
+                panic!("constructor must not run once a conflict is detected")
+            },
+        )
+        .err()
+        .expect("a nested object and a plain value at the same path must conflict");
+
+        let message = err.to_string();
+        assert!(message.contains("\"auth\""), "got: {message}");
+        assert!(message.contains("\"auth.username\""), "got: {message}");
+        assert!(message.contains("declaredAuth"), "got: {message}");
+        assert!(message.contains("declaredUsername"), "got: {message}");
+    }
+
+    // ── Part 3/4: the existence check walks a dotted path -- a typo inside a
+    // nested configField must be caught exactly as a flat one already was, and a
+    // correct nested annotation must not be falsely rejected ────────────────────
+
+    #[cfg(feature = "forgejo")]
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SyntheticNestedOptionalAuth {
+        real_inner_field: Option<String>,
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SyntheticNestedOptionalConfig {
+        auth: SyntheticNestedOptionalAuth,
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn build_generic_catches_a_typo_inside_a_nested_config_field() {
+        // The correct annotation would be "auth.real_inner_field". Mutation: name
+        // "auth.typo_field" instead -- a key that does not exist inside the nested
+        // auth struct at all. Because real_inner_field is Option, serde's default
+        // unknown-field tolerance means `serde_json::from_value` SUCCEEDS despite
+        // the typo (the inner object deserializes with real_inner_field simply
+        // staying None) -- the same trap
+        // `build_generic_catches_a_config_field_naming_a_nonexistent_struct_field`
+        // proves at the top level, now one level down. The panic in the constructor
+        // closure proves the check fires before construction is ever attempted.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredName".to_string(), "some-value".to_string());
+
+        let err = build_generic::<SyntheticNestedOptionalConfig, ForgejoConnector>(
+            "synthetic-nested-typo",
+            &fields,
+            &[("declaredName", "auth.typo_field")],
+            |_| -> Result<ForgejoConnector, ConnectorError> {
+                panic!("constructor must not run once the typo is caught")
+            },
+        )
+        .err()
+        .expect("a configField naming a nonexistent nested field must be rejected");
+
+        let message = err.to_string();
+        assert!(message.contains("synthetic-nested-typo"), "got: {message}");
+        assert!(message.contains("declaredName"), "got: {message}");
+        assert!(message.contains("auth.typo_field"), "got: {message}");
+    }
+
+    #[cfg(feature = "forgejo")]
+    #[test]
+    fn build_generic_accepts_a_config_field_naming_a_real_nested_field() {
+        // The control case for the mutation above: the *correct* nested annotation
+        // ("auth.real_inner_field") must build cleanly. Without Part 4 walking the
+        // path, this would look for a literal top-level key "auth.real_inner_field"
+        // (which never exists) and wrongly reject a correct nested annotation, not
+        // just fail to catch a typo -- this is the false-positive regression the
+        // issue warns about.
+        let mut fields = BTreeMap::new();
+        fields.insert("declaredName".to_string(), "some-value".to_string());
+
+        let connector = build_generic::<SyntheticNestedOptionalConfig, ForgejoConnector>(
+            "synthetic-nested-ok",
+            &fields,
+            &[("declaredName", "auth.real_inner_field")],
+            |_| ForgejoConnector::new(&ForgejoConfig::new("https://git.example.com", "tok")),
+        );
+        assert!(
+            connector.is_ok(),
+            "a configField naming a real nested field must be accepted: {:?}",
             connector.err()
         );
     }
