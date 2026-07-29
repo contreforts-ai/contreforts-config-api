@@ -154,7 +154,9 @@ use std::fmt;
     feature = "forgejo",
     feature = "gitlab",
     feature = "caldav",
-    feature = "o365"
+    feature = "o365",
+    feature = "erpnext",
+    feature = "pennylane"
 ))]
 use contreforts_core::ConnectorError;
 use contreforts_core::ContrefortsConnector;
@@ -182,10 +184,12 @@ struct KnownKind {
 /// `assemble::DECLARATION_ONLY_KINDS`) never belongs here, because [`resolve`] checks
 /// `declaration_only_kinds` before ever consulting this table -- an entry here for a
 /// kind that will never have a builder would be dead weight, not a second source of
-/// truth. Four entries today: `contreforts-connector-forgejo`
+/// truth. Six entries today: `contreforts-connector-forgejo`
 /// (contreforts/contreforts-config-api#4) plus, added by
 /// contreforts/contreforts-config-api#21 (C7 step 2), `contreforts-connector-gitlab`,
-/// `contreforts-connector-caldav` and `contreforts-connector-o365` -- all four
+/// `contreforts-connector-caldav` and `contreforts-connector-o365` -- and, added by
+/// contreforts/contreforts-config-api#23 (C7's last issue), `contreforts-connector-erpnext`
+/// and `contreforts-connector-pennylane`, the two singleton connectors -- all six
 /// implement `ContrefortsConnector` and derive `Serialize`/`Deserialize`, unlike
 /// `"stalwart"` above.
 const KNOWN_KINDS: &[KnownKind] = &[
@@ -208,6 +212,16 @@ const KNOWN_KINDS: &[KnownKind] = &[
         kind: "o365",
         feature: "o365",
         compiled_in: cfg!(feature = "o365"),
+    },
+    KnownKind {
+        kind: "erpnext",
+        feature: "erpnext",
+        compiled_in: cfg!(feature = "erpnext"),
+    },
+    KnownKind {
+        kind: "pennylane",
+        feature: "pennylane",
+        compiled_in: cfg!(feature = "pennylane"),
     },
 ];
 
@@ -317,19 +331,22 @@ impl std::error::Error for BuildError {}
 /// correct nested annotation would never produce either.
 ///
 /// `#[cfg(any(feature = "forgejo", feature = "gitlab", feature = "caldav", feature =
-/// "o365"))]`, matching every connector that calls it today (`build_forgejo`,
-/// `build_gitlab`, `build_caldav`, `build_o365`, below) -- the same reason
-/// `require_field` carried this gate before this issue. A new connector's own
-/// `#[cfg(feature = "...")]`-gated table entry would call this too, without needing a
-/// new variant added to this gate if it happened to share an existing feature name,
-/// but a genuinely new feature must be added here: Rust only requires *a* caller to
-/// exist under the active feature set, not a specific one, but the function itself
-/// must still be compiled in for that feature.
+/// "o365", feature = "erpnext", feature = "pennylane"))]`, matching every connector
+/// that calls it today (`build_forgejo`, `build_gitlab`, `build_caldav`, `build_o365`,
+/// `build_erpnext`, `build_pennylane`, below) -- the same reason `require_field`
+/// carried this gate before this issue. A new connector's own `#[cfg(feature =
+/// "...")]`-gated table entry would call this too, without needing a new variant added
+/// to this gate if it happened to share an existing feature name, but a genuinely new
+/// feature must be added here: Rust only requires *a* caller to exist under the active
+/// feature set, not a specific one, but the function itself must still be compiled in
+/// for that feature.
 #[cfg(any(
     feature = "forgejo",
     feature = "gitlab",
     feature = "caldav",
-    feature = "o365"
+    feature = "o365",
+    feature = "erpnext",
+    feature = "pennylane"
 ))]
 fn build_generic<C, T>(
     kind: &str,
@@ -491,7 +508,9 @@ where
     feature = "forgejo",
     feature = "gitlab",
     feature = "caldav",
-    feature = "o365"
+    feature = "o365",
+    feature = "erpnext",
+    feature = "pennylane"
 ))]
 fn config_field_exists(
     real: &serde_json::Map<String, serde_json::Value>,
@@ -634,6 +653,68 @@ fn build_o365(
     build_generic::<O365Config, O365Connector>("o365", fields, config_fields, O365Connector::new)
 }
 
+/// erpnext's table entry -- copies `build_forgejo`'s pattern exactly
+/// (contreforts/contreforts-config-api#23, C7's last issue). ERPNext is a singleton
+/// connector (`set_erpnext_connector` writes no `label`), but that changes nothing
+/// here: `build_generic` only ever reads `config_fields`, and `label` was already
+/// absent from every prior connector's config, never present-but-ignored -- see this
+/// module's own tests for the assertion that a wholly absent `label` behaves
+/// identically. `customer_group` and `territory` are required by `ErpNextConfig` but
+/// never among the four fields `set_erpnext_connector` stores; their
+/// `#[serde(default = "...")]` in `contreforts-connector-erpnext`'s own `config.rs`
+/// carries construction from the four stored fields alone. No connector field name
+/// (e.g. `"companyName"`, `"apiKey"`) appears anywhere in this crate -- those live
+/// only in `declaration.ttl`, in `contreforts-connector-erpnext`.
+#[cfg(feature = "erpnext")]
+fn build_erpnext(
+    fields: &BTreeMap<String, String>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
+    use contreforts_connector_erpnext::{ERPNextConnector, ErpNextConfig};
+
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "erpnext")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
+
+    build_generic::<ErpNextConfig, ERPNextConnector>(
+        "erpnext",
+        fields,
+        config_fields,
+        ERPNextConnector::new,
+    )
+}
+
+/// pennylane's table entry -- copies `build_forgejo`'s pattern exactly
+/// (contreforts/contreforts-config-api#23, C7's last issue). Pennylane is the second
+/// singleton connector, same "no label" non-event as erpnext above. `baseUrl` is
+/// written from an `Option<String>` by `set_pennylane_connector`, so a stored
+/// connector may lack it entirely -- since contreforts/contreforts-config-api#22, an
+/// absent declared field is skipped rather than erroring in `build_generic`'s loop
+/// above, leaving `PennylaneConfig`'s own `#[serde(default = "...")]` to supply
+/// `DEFAULT_BASE_URL`. No connector field name (e.g. `"token"`, `"baseUrl"`) appears
+/// anywhere in this crate -- those live only in `declaration.ttl`, in
+/// `contreforts-connector-pennylane`.
+#[cfg(feature = "pennylane")]
+fn build_pennylane(
+    fields: &BTreeMap<String, String>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
+    use contreforts_connector_pennylane::{PennylaneConfig, PennylaneConnector};
+
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "pennylane")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
+
+    build_generic::<PennylaneConfig, PennylaneConnector>(
+        "pennylane",
+        fields,
+        config_fields,
+        PennylaneConnector::new,
+    )
+}
+
 /// The real, `#[cfg]`-gated builder table: exactly one entry per connector whose
 /// Cargo feature is on for this build. This is the only table a real call to
 /// [`build`] consults; [`resolve`] takes it (and [`KNOWN_KINDS`]) as plain
@@ -654,6 +735,10 @@ fn real_builders() -> Vec<(&'static str, BuildFn)> {
         ("caldav", build_caldav as BuildFn),
         #[cfg(feature = "o365")]
         ("o365", build_o365 as BuildFn),
+        #[cfg(feature = "erpnext")]
+        ("erpnext", build_erpnext as BuildFn),
+        #[cfg(feature = "pennylane")]
+        ("pennylane", build_pennylane as BuildFn),
     ]
 }
 
@@ -1068,16 +1153,17 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("typo"), "got: {message}");
 
-        // Also true against the *real* tables today: "erpnext" has no declaration at
-        // all yet (contreforts/contreforts-config-api#21's own "Explicitly out of
-        // scope" -- ERPNext and Pennylane need Serialize/Deserialize derives in their
-        // own repos first) and is not wired into KNOWN_KINDS, so it is unknown, not
-        // merely feature-gated-off. "gitlab" no longer stands in for this case: C7
-        // step 2 (contreforts/contreforts-config-api#21) wired it into KNOWN_KINDS.
+        // Also true against the *real* tables today: "erpnext" used to stand in for
+        // this case (it had no declaration yet, per contreforts/contreforts-config-api#21's
+        // own "Explicitly out of scope") but contreforts/contreforts-config-api#23 (C7's
+        // last issue) wired it into KNOWN_KINDS, the same way "gitlab" stopped standing
+        // in for this case once #21 wired *it* in -- see that comment's own history
+        // above. "salesforce" has no declaration at all and is not wired into
+        // KNOWN_KINDS, so it is unknown, not merely feature-gated-off.
         // `Box<dyn ContrefortsConnector>` is not `Debug`, so `unwrap_err` (which
         // requires the `Ok` side to be `Debug` too) does not work here -- `.err()`
         // does not have that requirement.
-        let real_err = build("erpnext", &BTreeMap::new()).err().unwrap();
+        let real_err = build("salesforce", &BTreeMap::new()).err().unwrap();
         assert!(matches!(
             real_err,
             RegistryError::NoSuchKind(NoSuchKind::UnknownKind { .. })
@@ -1275,6 +1361,114 @@ mod tests {
 
         let connector = build("caldav", &fields).expect("caldav must build");
         assert_eq!(connector.source_name(), "caldav");
+    }
+
+    // ── the two singletons -- contreforts/contreforts-config-api#23, C7's last issue
+    // ─────────────────────────────────────────────────────────────────────────────
+    //
+    // Unlike every connector above, ERPNext and Pennylane never store a `label` at
+    // all (`set_erpnext_connector`/`set_pennylane_connector` pass `label: None` and
+    // no label field to `write_connector`) -- there is simply no key for `build_generic`
+    // to skip, rather than a key present but ignored. The tests below build both from
+    // their *real* stored field sets -- exactly what `contreforts-kg`'s
+    // `get_erpnext_connector`/`get_pennylane_connector` would hand back -- to assert
+    // that is a non-event, not assumed.
+
+    /// ERPNext's real stored field set: `companyName`, `instanceUrl`, `apiKey`,
+    /// `apiSecret` -- exactly the four fields `set_erpnext_connector` writes, no
+    /// `label` key anywhere in the map (contrast every `#[cfg(feature = "forgejo")]`/
+    /// `"caldav"` test above, which always includes one). `ErpNextConfig` additionally
+    /// requires `customer_group` and `territory`, which `set_erpnext_connector` never
+    /// stores at all -- `#[serde(default = "...")]` on both (config.rs) is what carries
+    /// construction through from just these four fields, proven here by never
+    /// supplying either.
+    #[cfg(feature = "erpnext")]
+    #[test]
+    fn erpnext_kind_resolves_to_a_working_connector_from_its_real_stored_fields() {
+        let mut fields = BTreeMap::new();
+        fields.insert("companyName".to_string(), "Acme".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://acme.erpnext.com".to_string(),
+        );
+        fields.insert("apiKey".to_string(), "key".to_string());
+        fields.insert("apiSecret".to_string(), "secret".to_string());
+
+        let connector = build("erpnext", &fields)
+            .expect("erpnext must build from its four real stored fields alone");
+        assert_eq!(connector.source_name(), "erpnext");
+    }
+
+    #[cfg(feature = "erpnext")]
+    #[test]
+    fn erpnext_build_reports_a_missing_required_field_by_name() {
+        // The mutation proving a new failure path can fail: drop apiKey, one of the
+        // four fields ERPNext genuinely stores and ErpNextConfig genuinely requires
+        // (unlike customer_group/territory above, which are required by the config
+        // type but never stored -- this is the other kind of required field, the one
+        // that *is* stored). Must fail, naming the declared field ("apiKey"), not the
+        // Rust struct field ("api_key") -- `declared_name_hint` is what translates it.
+        let mut fields = BTreeMap::new();
+        fields.insert("companyName".to_string(), "Acme".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://acme.erpnext.com".to_string(),
+        );
+        // apiKey deliberately missing.
+        fields.insert("apiSecret".to_string(), "secret".to_string());
+
+        let err = build("erpnext", &fields).err().unwrap();
+        let message = err.to_string();
+        assert!(message.contains("apiKey"), "got: {message}");
+    }
+
+    /// Pennylane's real stored field set: `token`, `baseUrl`. Both variants of the
+    /// absent-optional path (contreforts/contreforts-config-api#22) are built here --
+    /// `baseUrl` present, and, in the next test, `baseUrl` wholly absent.
+    #[cfg(feature = "pennylane")]
+    #[test]
+    fn pennylane_kind_resolves_to_a_working_connector_from_its_real_stored_fields() {
+        let mut fields = BTreeMap::new();
+        fields.insert("token".to_string(), "tok".to_string());
+        fields.insert(
+            "baseUrl".to_string(),
+            "https://app.pennylane.com/api/external/v2".to_string(),
+        );
+
+        let connector =
+            build("pennylane", &fields).expect("pennylane must build from its real stored fields");
+        assert_eq!(connector.source_name(), "pennylane");
+    }
+
+    /// The absent-optional path end to end through the registry, for the first time
+    /// (contreforts/contreforts-config-api#22 introduced the skip-rather-than-error
+    /// behaviour; contreforts/contreforts-config-api#23's own issue text is explicit
+    /// that this had, until now, only ever run inside contreforts-connector-pennylane's
+    /// own tests). `set_pennylane_connector` writes `baseUrl` from an
+    /// `Option<String>`, so a stored connector may lack it entirely -- `token` alone
+    /// must still build, with `PennylaneConfig`'s `#[serde(default = "...")]` supplying
+    /// `DEFAULT_BASE_URL`.
+    #[cfg(feature = "pennylane")]
+    #[test]
+    fn pennylane_constructs_from_token_alone() {
+        let mut fields = BTreeMap::new();
+        fields.insert("token".to_string(), "tok-only".to_string());
+        // baseUrl deliberately absent -- the whole point of this test.
+
+        let connector = build("pennylane", &fields)
+            .expect("pennylane must build from token alone, falling back to DEFAULT_BASE_URL");
+        assert_eq!(connector.source_name(), "pennylane");
+    }
+
+    #[cfg(feature = "pennylane")]
+    #[test]
+    fn pennylane_build_reports_a_missing_required_field_by_name() {
+        // token is the one field Pennylane's declaration requires (sh:minCount 1) --
+        // an empty field map must fail naming it, not silently build from
+        // DEFAULT_BASE_URL alone.
+        let err = build("pennylane", &BTreeMap::new()).err().unwrap();
+        let message = err.to_string();
+        assert!(message.contains("token"), "got: {message}");
     }
 
     #[cfg(not(feature = "forgejo"))]

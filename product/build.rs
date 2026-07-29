@@ -16,11 +16,12 @@
 //!
 //! What this file itself does, kept deliberately thin:
 //!
-//!   1. For every connector this crate has wired (today: five --
+//!   1. For every connector this crate has wired (today: seven --
 //!      `contreforts-connector-forgejo`, `contreforts-connector-stalwart`,
-//!      `contreforts-connector-gitlab`, `contreforts-connector-caldav` and
-//!      `contreforts-connector-o365`, behind their own Cargo features -- see
-//!      `Cargo.toml`), read `CARGO_FEATURE_<X>` and, if
+//!      `contreforts-connector-gitlab`, `contreforts-connector-caldav`,
+//!      `contreforts-connector-o365`, `contreforts-connector-erpnext` and
+//!      `contreforts-connector-pennylane`, behind their own Cargo features
+//!      -- see `Cargo.toml`), read `CARGO_FEATURE_<X>` and, if
 //!      set, `DEP_<LINKS>_TTL_PATH`. That `DEP_*` var exists because the
 //!      connector is an ORDINARY optional `[dependencies]` entry here, not
 //!      a `[build-dependencies]` one -- `links` propagation rides the
@@ -56,16 +57,22 @@ use assemble::FeatureInput;
 /// cannot yet contribute would be exactly the untruthful "feature that
 /// silently contributes nothing" this crate exists to prevent.
 ///
-/// Five entries today: `contreforts-connector-forgejo`
+/// Seven entries today: `contreforts-connector-forgejo`
 /// (contreforts/contreforts-config-api#4's Part 1), `contreforts-connector-stalwart`
 /// (contreforts/contreforts-config-api#17), the first *declaration-only* connector --
 /// it has a `links` key and a `build.rs` (contreforts-connector-stalwart#16) just
 /// like forgejo, so it contributes here exactly the same way; whether this crate can
 /// ever build a working connector *from* what it contributes is a separate question
 /// this file has no opinion on (see `src/assemble.rs`'s `DECLARATION_ONLY_KINDS` and
-/// `src/registry.rs`'s design note 2) -- and, added by contreforts/contreforts-config-api#21
-/// (C7 step 2), `contreforts-connector-gitlab`, `contreforts-connector-caldav` and
-/// `contreforts-connector-o365`, all three constructible.
+/// `src/registry.rs`'s design note 2) -- `contreforts-connector-gitlab`,
+/// `contreforts-connector-caldav` and `contreforts-connector-o365`, added by
+/// contreforts/contreforts-config-api#21 (C7 step 2), all three constructible -- and,
+/// added by contreforts/contreforts-config-api#23 (C7's last issue),
+/// `contreforts-connector-erpnext` and `contreforts-connector-pennylane`, the two
+/// singleton connectors, also constructible. Landing these closes C7: six constructible
+/// connectors (forgejo, gitlab, caldav, o365, erpnext, pennylane) plus Stalwart
+/// (declaration-only) -- seven contributors in all -- declared, in the product graph,
+/// and reachable through the registry.
 const CONNECTORS: &[ConnectorWiring] = &[
     ConnectorWiring {
         // The Cargo feature name in this crate's own Cargo.toml.
@@ -98,6 +105,19 @@ const CONNECTORS: &[ConnectorWiring] = &[
         feature: "o365",
         crate_name: "contreforts-connector-o365",
         links_key: "CONTREFORTS_CONNECTOR_O365",
+    },
+    // contreforts/contreforts-config-api#23 (C7's last issue): the two singleton
+    // connectors, same wiring shape as every entry above -- links_key is each
+    // crate's own `links` value, uppercased.
+    ConnectorWiring {
+        feature: "erpnext",
+        crate_name: "contreforts-connector-erpnext",
+        links_key: "CONTREFORTS_CONNECTOR_ERPNEXT",
+    },
+    ConnectorWiring {
+        feature: "pennylane",
+        crate_name: "contreforts-connector-pennylane",
+        links_key: "CONTREFORTS_CONNECTOR_PENNYLANE",
     },
 ];
 

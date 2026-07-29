@@ -249,8 +249,10 @@ async fn malformed_connector_write_is_rejected_through_the_http_layer() {
 }
 
 /// A connector write for a kind with no declaration (contreforts-config-api#13, case 2) still
-/// succeeds, going through the real validator rather than a synthetic one -- `pennylane` has no
-/// declaration anywhere in this workspace today.
+/// succeeds, going through the real validator rather than a synthetic one -- `pennylane` used to
+/// stand in for this case, but contreforts-config-api#23 (C7's last issue) gave it a real
+/// declaration and enabled its feature here, the same way #21 (C7 step 2) retired `gitlab` from
+/// this role earlier. `visio` has no declaration anywhere in this workspace today.
 #[tokio::test]
 async fn undeclared_kind_write_still_succeeds_through_the_real_validator() {
     let h = harness();
@@ -260,7 +262,15 @@ async fn undeclared_kind_write_still_succeeds_through_the_real_validator() {
         &h.router,
         Method::POST,
         "/api/v1/companies/acme/connectors",
-        Some(json!({ "type": "pennylane", "token": "t", "base_url": null })),
+        Some(json!({
+            "type": "visio",
+            "label": "main",
+            "listen_port": 8080,
+            "kutt_base_url": "https://kutt.example.com",
+            "kutt_api_key": "k",
+            "service_api_key": "s",
+            "customer": null
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

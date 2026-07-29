@@ -34,6 +34,16 @@ stalwart = ["dep:contreforts-connector-stalwart"]
 gitlab = ["dep:contreforts-connector-gitlab"]
 caldav = ["dep:contreforts-connector-caldav"]
 o365 = ["dep:contreforts-connector-o365"]
+# contreforts/contreforts-config-api#23 (C7's last issue): the two
+# singletons, both constructible (they implement `ContrefortsConnector` and
+# derive `Serialize`/`Deserialize`, like gitlab/caldav/o365 above, unlike
+# stalwart) -- see registry.rs's build_erpnext/build_pennylane. Landing these
+# closes C7: six constructible connectors (forgejo, gitlab, caldav, o365,
+# erpnext, pennylane) plus Stalwart (declaration-only) -- seven contributors
+# in all -- declared, in the product graph, and reachable through the
+# registry.
+erpnext = ["dep:contreforts-connector-erpnext"]
+pennylane = ["dep:contreforts-connector-pennylane"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -55,6 +65,11 @@ contreforts-connector-stalwart = { path = "../../contreforts-connector-stalwart"
 contreforts-connector-gitlab = { path = "../../contreforts-connector-gitlab", optional = true }
 contreforts-connector-caldav = { path = "../../contreforts-connector-caldav", optional = true }
 contreforts-connector-o365 = { path = "../../contreforts-connector-o365", optional = true }
+# contreforts/contreforts-config-api#23: same shape as the three above -- an
+# ordinary optional dependency (not [build-dependencies]), for the identical
+# DEP_<LINKS>_TTL_PATH propagation reason.
+contreforts-connector-erpnext = { path = "../../contreforts-connector-erpnext", optional = true }
+contreforts-connector-pennylane = { path = "../../contreforts-connector-pennylane", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,

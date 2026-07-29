@@ -27,22 +27,25 @@ contreforts-kg = { workspace = true }
 # contreforts-config-api#13: this crate is the composition root -- it obtains the product
 # graph and builds the one server-side ConnectorValidator (src/validator.rs) that
 # worker.rs:152 uses for every connector write. `features = ["forgejo", "stalwart", "gitlab",
-# "caldav", "o365"]`, not this crate's `default = []`: those are the only five connector
-# features that publish a declaration today (contreforts-connector-forgejo#9,
-# contreforts-connector-stalwart#16, and -- added by contreforts-config-api#21, C7 step 2 --
-# contreforts-connector-gitlab#9, contreforts-connector-caldav#8, contreforts-connector-o365#8),
-# so they are the only ones that can contribute a validated shape -- contreforts-config-api#4's
-# rule is that a feature contributing nothing must not be enabled, and by the same logic, every
-# feature that *does* contribute something must be. `stalwart` is declaration-only
-# (contreforts-config-api#17: it has no `ContrefortsConnector` impl and never will through this
-# registry), but its stored configuration still needs the validator's coverage exactly like
-# forgejo's does -- that coverage is what enabling this feature buys, independent of whether
-# `contreforts-product::registry::build` can ever construct the connector itself. gitlab,
-# caldav and o365 are all constructible, like forgejo.
+# "caldav", "o365", "erpnext", "pennylane"]`, not this crate's `default = []`: those are the
+# only seven connector features that publish a declaration today (contreforts-connector-forgejo#9,
+# contreforts-connector-stalwart#16, contreforts-connector-gitlab#9, contreforts-connector-caldav#8,
+# contreforts-connector-o365#8 -- added by contreforts-config-api#21, C7 step 2 -- and
+# contreforts-connector-erpnext#7, contreforts-connector-pennylane#7, added by
+# contreforts-config-api#23, C7's last issue), so they are the only ones that can contribute a
+# validated shape -- contreforts-config-api#4's rule is that a feature contributing nothing must
+# not be enabled, and by the same logic, every feature that *does* contribute something must be.
+# `stalwart` is declaration-only (contreforts-config-api#17: it has no `ContrefortsConnector`
+# impl and never will through this registry), but its stored configuration still needs the
+# validator's coverage exactly like forgejo's does -- that coverage is what enabling this
+# feature buys, independent of whether `contreforts-product::registry::build` can ever
+# construct the connector itself. gitlab, caldav, o365, erpnext and pennylane are all
+# constructible, like forgejo -- erpnext and pennylane are also both singletons (see
+# contreforts-product's registry.rs for what that does and does not change).
 # Leaving this at the crate's default (no features) would compile fine and look wired while
 # `PRODUCT_GRAPH_TTL` is empty and every write passes unvalidated -- see validator.rs's
 # hard-failure backstop for what catches that if it ever happens anyway.
-contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365"] }
+contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext", "pennylane"] }
 
 [[bin]]
 name = "contreforts-config-api"
