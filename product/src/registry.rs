@@ -59,9 +59,9 @@
 //! `fn new(config: &Config) -> Result<Self, ConnectorError>` -- which is what makes
 //! one generic function possible instead of four near-identical ones.
 //!
-//! ## Design decision 2: three distinguishable "no such kind" errors
+//! ## Design decision 2: four distinguishable "no such kind" errors
 //!
-//! [`NoSuchKind`] has three variants, not one `None`:
+//! [`NoSuchKind`] has four variants, not one `None`:
 //!
 //!   - [`NoSuchKind::FeatureNotCompiledIn`] -- known to this crate (it is in
 //!     [`KNOWN_KINDS`]), but its gating Cargo feature is off for this build.
@@ -79,6 +79,18 @@
 //!     synthetic table, without needing to actually break that invariant to test it.
 //!   - [`NoSuchKind::UnknownKind`] -- not in [`KNOWN_KINDS`] at all, feature question
 //!     or not. Stale config, or a typo.
+//!   - [`NoSuchKind::DeclarationOnly`] -- new in contreforts/contreforts-config-api#17,
+//!     the case the other three cannot express: known to this crate, declared, and a
+//!     [`crate::CONTRIBUTORS`] entry (so its stored configuration *is* validated), but
+//!     positively stated in `assemble::DECLARATION_ONLY_KINDS` to never have a
+//!     registry builder, by design -- not a missing feature (the feature can be on),
+//!     not a bug in this crate (nothing is out of sync), and not unknown (it is known
+//!     and declared). `"stalwart"` is the first real instance: it publishes a
+//!     declaration but does not implement `ContrefortsConnector` and cannot, since it
+//!     depends on `contreforts-kg`. Checked in [`resolve`] before consulting
+//!     [`KNOWN_KINDS`] at all, so it wins even for a kind [`KNOWN_KINDS`] has never
+//!     heard of -- a declaration-only kind's [`NoSuchKind`] must never depend on
+//!     whether someone also remembered to add it there.
 //!
 //! ## Design decision 3: registry keys and the product graph's connectors are checked
 //! from both sides, not asserted equal (revised by
@@ -98,10 +110,10 @@
 //! not implement `ContrefortsConnector` at all (contreforts/contreforts-config-api#6's
 //! issue text, verified against its own source), and depends on `contreforts-kg`, so
 //! this crate could not construct it even if the trait existed. Giving it a
-//! declaration (out of scope here -- that is C7 of the bootstrap epic,
-//! contreforts/contreforts-workspace#20) would add it to [`crate::CONTRIBUTORS`] with
-//! no [`real_builders`] entry to match, and the old strict equality would fail --
-//! correctly, but for a case that is not a bug.
+//! declaration (contreforts/contreforts-config-api#17, C7 of the bootstrap epic,
+//! contreforts/contreforts-workspace#20) adds it to [`crate::CONTRIBUTORS`] with
+//! no [`real_builders`] entry to match, and the old strict equality would have
+//! failed -- correctly, but for a case that is not a bug.
 //!
 //! The replacement is **not** "contributors may contain extra kinds", which is the
 //! failure mode this epic has hit repeatedly: a forgotten [`real_builders`] entry and a
@@ -125,11 +137,14 @@
 //! [`tests::registered_kinds_match_product_graph_contributors`] runs this against the
 //! real [`registered_kinds`], [`crate::CONTRIBUTORS`] and `assemble::DECLARATION_ONLY_KINDS`
 //! for whatever feature set the current test binary was built with, every time `cargo
-//! test` runs -- exactly as the old strict-equality test did. Because
-//! `DECLARATION_ONLY_KINDS` is empty today (no declaration-only connector has landed
-//! yet), that real-data test cannot exercise any of the three failure modes; see this
-//! module's own `tests` for the synthetic tables that do, the same way
-//! [`SYNTHETIC_KNOWN`] exists so design decision 2's three `NoSuchKind` cases don't
+//! test` runs -- exactly as the old strict-equality test did. `DECLARATION_ONLY_KINDS`
+//! was empty from contreforts/contreforts-config-api#11, when this was written, until
+//! contreforts/contreforts-config-api#17 gave it its first entry (`"stalwart"`) -- so
+//! for a long stretch that real-data test could not exercise any of the three failure
+//! modes no matter how the code drifted; only run with `--features stalwart` does it
+//! see a non-empty list for the first time. See this module's own `tests` for the
+//! synthetic tables that exercised every failure mode before that, the same way
+//! [`SYNTHETIC_KNOWN`] exists so design decision 2's four `NoSuchKind` cases don't
 //! need the real tables to be broken to be tested.
 
 use std::collections::BTreeMap;
@@ -154,12 +169,16 @@ struct KnownKind {
     compiled_in: bool,
 }
 
-/// Every connector kind this crate has wired, whether or not its feature is on for
-/// this build. Extending this to a new connector (C7) is: one more entry here, plus
-/// one more `#[cfg(feature = "...")]`-gated `build_*`/`real_builders` push below --
-/// nothing else in this module changes. Deliberately just one entry today, matching
-/// `build.rs`'s own `CONNECTORS` table and for the identical reason: only
-/// `contreforts-connector-forgejo` publishes a declaration
+/// Every connector kind this crate has wired that *could* have a registry builder --
+/// i.e. one more entry here, plus one more `#[cfg(feature = "...")]`-gated
+/// `build_*`/`real_builders` push below, is what extending this to a new
+/// constructible connector looks like. **Not** every connector `build.rs`'s
+/// `CONNECTORS` table wires, though: a declaration-only kind (`"stalwart"`,
+/// `assemble::DECLARATION_ONLY_KINDS`) never belongs here, because [`resolve`] checks
+/// `declaration_only_kinds` before ever consulting this table -- an entry here for a
+/// kind that will never have a builder would be dead weight, not a second source of
+/// truth. Deliberately just one entry today: `contreforts-connector-forgejo` is the
+/// only connector with a declaration that is also constructible
 /// (contreforts/contreforts-config-api#4).
 const KNOWN_KINDS: &[KnownKind] = &[KnownKind {
     kind: "forgejo",
@@ -335,7 +354,7 @@ fn real_builders() -> Vec<(&'static str, BuildFn)> {
     ]
 }
 
-/// The three distinguishable "no such kind" situations -- see this module's design
+/// The four distinguishable "no such kind" situations -- see this module's design
 /// note 2. Never collapsed into one `Option::None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoSuchKind {
@@ -348,6 +367,13 @@ pub enum NoSuchKind {
     /// Not a kind this crate has ever wired, feature question or not. A typo, or
     /// stale config naming a connector whose declaration has not landed yet.
     UnknownKind { kind: String },
+    /// Known to this crate, declared, and a [`crate::CONTRIBUTORS`] entry -- but
+    /// positively stated in `assemble::DECLARATION_ONLY_KINDS` to have no registry
+    /// builder, by design. Not a missing feature, not a bug in this crate, and not an
+    /// unknown kind: `"stalwart"` (contreforts/contreforts-config-api#17) is known,
+    /// its stored configuration is validated, and no Cargo feature, no field map and
+    /// no registry change will ever make it constructible through [`build`].
+    DeclarationOnly { kind: String },
 }
 
 impl fmt::Display for NoSuchKind {
@@ -371,6 +397,15 @@ impl fmt::Display for NoSuchKind {
                 "no connector of kind '{kind}': not a kind contreforts-product has ever \
                  wired -- check for a typo, or a connector whose declaration has not \
                  landed yet"
+            ),
+            Self::DeclarationOnly { kind } => write!(
+                f,
+                "no connector of kind '{kind}': known to contreforts-product and present \
+                 in the product graph, so its stored configuration is validated -- but \
+                 it is declared declaration-only (assemble::DECLARATION_ONLY_KINDS): no \
+                 connector implementation is ever registered for it here, and no \
+                 configuration or Cargo feature will make it constructible through this \
+                 registry"
             ),
         }
     }
@@ -398,16 +433,30 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
-/// The three-way "no such kind" decision, factored out of [`build`] purely so it can
-/// be exercised directly against synthetic `known`/`builders` tables in tests -- see
-/// this module's design note 2.
+/// The four-way "no such kind" decision, factored out of [`build`] purely so it can
+/// be exercised directly against synthetic `known`/`builders`/`declaration_only_kinds`
+/// tables in tests -- see this module's design note 2.
+///
+/// Order matters: `declaration_only_kinds` is checked *before* `known`, not after --
+/// [`NoSuchKind::DeclarationOnly`] is a positive statement about a kind, never an
+/// inference from what `known` does or does not say about it (the same "statement,
+/// not inference" reasoning `assemble::DECLARATION_ONLY_KINDS`'s own doc comment
+/// gives), so a declaration-only kind gets its honest case whether or not it also
+/// happens to appear in [`KNOWN_KINDS`] -- which, for every declaration-only kind
+/// today, it deliberately does not (see [`KNOWN_KINDS`]'s own doc comment).
 fn resolve(
     kind: &str,
     known: &[KnownKind],
     builders: &[(&'static str, BuildFn)],
+    declaration_only_kinds: &[&str],
 ) -> Result<BuildFn, NoSuchKind> {
     if let Some((_, build)) = builders.iter().find(|(k, _)| *k == kind) {
         return Ok(*build);
+    }
+    if declaration_only_kinds.contains(&kind) {
+        return Err(NoSuchKind::DeclarationOnly {
+            kind: kind.to_string(),
+        });
     }
     match known.iter().find(|k| k.kind == kind) {
         Some(k) if k.compiled_in => Err(NoSuchKind::NotRegistered {
@@ -427,13 +476,18 @@ fn resolve(
 /// declared short field name -- `contreforts-kg`'s `fetch_connector`/
 /// `get_forgejo_connector` shape. No hand-written `match` over connector names
 /// anywhere in this call: the lookup goes entirely through the [`KNOWN_KINDS`] /
-/// [`real_builders`] data tables via [`resolve`].
+/// [`real_builders`] / `assemble::DECLARATION_ONLY_KINDS` data tables via [`resolve`].
 pub fn build(
     kind: &str,
     fields: &BTreeMap<String, String>,
 ) -> Result<Box<dyn ContrefortsConnector>, RegistryError> {
-    let build_fn =
-        resolve(kind, KNOWN_KINDS, &real_builders()).map_err(RegistryError::NoSuchKind)?;
+    let build_fn = resolve(
+        kind,
+        KNOWN_KINDS,
+        &real_builders(),
+        crate::assemble::DECLARATION_ONLY_KINDS,
+    )
+    .map_err(RegistryError::NoSuchKind)?;
     build_fn(fields).map_err(RegistryError::Build)
 }
 
@@ -452,9 +506,11 @@ pub fn registered_kinds() -> Vec<&'static str> {
 /// / `assemble::DECLARATION_ONLY_KINDS` read directly -- the same reason [`resolve`]
 /// takes `known`/`builders` as parameters rather than reading [`KNOWN_KINDS`] /
 /// [`real_builders`] itself: so tests can drive every failure mode with a synthetic
-/// table, without needing a real declaration-only connector (there is none yet) or a
-/// real drift between the tables (which would mean this test suite is already
-/// failing) to exist first. [`tests::registered_kinds_match_product_graph_contributors`]
+/// table, without needing a real drift between the tables (which would mean this test
+/// suite is already failing) to exist first -- the synthetic tests below predate
+/// `"stalwart"` (contreforts/contreforts-config-api#17) becoming a real
+/// declaration-only connector and still pass unchanged now that one exists.
+/// [`tests::registered_kinds_match_product_graph_contributors`]
 /// is the one caller that passes the real data; everything else in this module's own
 /// tests passes synthetic data.
 ///
@@ -647,7 +703,7 @@ mod tests {
         );
     }
 
-    // ── the three distinguishable "no such kind" cases (design note 2) ──────────
+    // ── the four distinguishable "no such kind" cases (design note 2) ───────────
 
     const SYNTHETIC_KNOWN: &[KnownKind] = &[
         KnownKind {
@@ -664,7 +720,7 @@ mod tests {
 
     #[test]
     fn feature_not_compiled_in_is_distinguished_and_names_the_feature() {
-        let err = resolve("gitlab", SYNTHETIC_KNOWN, &[]).unwrap_err();
+        let err = resolve("gitlab", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
         assert_eq!(
             err,
             NoSuchKind::FeatureNotCompiledIn {
@@ -683,7 +739,7 @@ mod tests {
         // to test it deliberately: if the *real* tables ever disagreed this way,
         // `registered_kinds_match_product_graph_contributors` above would already be
         // failing, which is the point of that test.
-        let err = resolve("forgejo", SYNTHETIC_KNOWN, &[]).unwrap_err();
+        let err = resolve("forgejo", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
         assert_eq!(
             err,
             NoSuchKind::NotRegistered {
@@ -699,7 +755,7 @@ mod tests {
 
     #[test]
     fn unknown_kind_is_distinguished_and_suggests_a_typo() {
-        let err = resolve("not-a-real-connector", SYNTHETIC_KNOWN, &[]).unwrap_err();
+        let err = resolve("not-a-real-connector", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
         assert_eq!(
             err,
             NoSuchKind::UnknownKind {
@@ -723,15 +779,54 @@ mod tests {
     }
 
     #[test]
-    fn the_three_cases_are_pairwise_distinct_values() {
-        // Not just "each case has a test" -- the three must actually differ, not be
-        // the same message wearing three names.
-        let a = resolve("gitlab", SYNTHETIC_KNOWN, &[]).unwrap_err();
-        let b = resolve("forgejo", SYNTHETIC_KNOWN, &[]).unwrap_err();
-        let c = resolve("nonesuch", SYNTHETIC_KNOWN, &[]).unwrap_err();
+    fn declaration_only_is_distinguished_and_names_it() {
+        // "stalwart" is declared declaration-only but is deliberately absent from
+        // SYNTHETIC_KNOWN entirely -- proving DeclarationOnly is returned from the
+        // positive statement alone, not inferred from (or dependent on) any entry in
+        // the known-kinds table. See resolve()'s own doc comment.
+        let err = resolve("stalwart", SYNTHETIC_KNOWN, &[], &["stalwart"]).unwrap_err();
+        assert_eq!(
+            err,
+            NoSuchKind::DeclarationOnly {
+                kind: "stalwart".into()
+            }
+        );
+        let message = err.to_string();
+        assert!(message.contains("stalwart"), "got: {message}");
+        assert!(message.contains("declaration-only"), "got: {message}");
+    }
+
+    #[cfg(feature = "stalwart")]
+    #[test]
+    fn stalwart_kind_resolves_to_declaration_only_through_the_real_registry() {
+        // Unlike `unknown_kind_is_distinguished_and_suggests_a_typo`'s "gitlab" check
+        // above, this exercises the real `assemble::DECLARATION_ONLY_KINDS` and
+        // `KNOWN_KINDS` tables, not synthetic ones -- the first real, non-synthetic
+        // input this module's DeclarationOnly case has ever seen
+        // (contreforts/contreforts-config-api#17's own framing).
+        let real_err = build("stalwart", &BTreeMap::new()).err().unwrap();
+        match real_err {
+            RegistryError::NoSuchKind(NoSuchKind::DeclarationOnly { kind }) => {
+                assert_eq!(kind, "stalwart");
+            }
+            other => panic!("expected DeclarationOnly, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_four_cases_are_pairwise_distinct_values() {
+        // Not just "each case has a test" -- the four must actually differ, not be
+        // the same message wearing four names.
+        let a = resolve("gitlab", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
+        let b = resolve("forgejo", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
+        let c = resolve("nonesuch", SYNTHETIC_KNOWN, &[], &[]).unwrap_err();
+        let d = resolve("stalwart", SYNTHETIC_KNOWN, &[], &["stalwart"]).unwrap_err();
         assert_ne!(a, b);
         assert_ne!(b, c);
         assert_ne!(a, c);
+        assert_ne!(a, d);
+        assert_ne!(b, d);
+        assert_ne!(c, d);
     }
 
     // ── forgejo, wired end to end through this module alone ─────────────────────

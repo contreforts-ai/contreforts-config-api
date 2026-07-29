@@ -16,9 +16,10 @@
 //!
 //! What this file itself does, kept deliberately thin:
 //!
-//!   1. For every connector this crate has wired (today: just
-//!      `contreforts-connector-forgejo`, behind the `forgejo` Cargo
-//!      feature -- see `Cargo.toml`), read `CARGO_FEATURE_<X>` and, if
+//!   1. For every connector this crate has wired (today:
+//!      `contreforts-connector-forgejo` and `contreforts-connector-stalwart`,
+//!      behind their own `forgejo`/`stalwart` Cargo features -- see
+//!      `Cargo.toml`), read `CARGO_FEATURE_<X>` and, if
 //!      set, `DEP_<LINKS>_TTL_PATH`. That `DEP_*` var exists because the
 //!      connector is an ORDINARY optional `[dependencies]` entry here, not
 //!      a `[build-dependencies]` one -- `links` propagation rides the
@@ -50,21 +51,35 @@ use assemble::FeatureInput;
 /// Every connector this crate has wired today. Extending this to a new
 /// connector, once it publishes its own declaration, is: an optional
 /// dependency plus a feature in `Cargo.toml`, and one more entry here --
-/// nothing else in this file changes. Deliberately just one entry today:
-/// `contreforts-connector-forgejo` is the only connector with a `links`
-/// key and a `build.rs` (contreforts/contreforts-config-api#4's Part 1).
-/// An entry for a connector that cannot yet contribute would be exactly
-/// the untruthful "feature that silently contributes nothing" this crate
-/// exists to prevent.
-const CONNECTORS: &[ConnectorWiring] = &[ConnectorWiring {
-    // The Cargo feature name in this crate's own Cargo.toml.
-    feature: "forgejo",
-    // The connector crate's package name.
-    crate_name: "contreforts-connector-forgejo",
-    // The connector's `links` key, uppercased -- i.e. the `<LINKS>` in
-    // `DEP_<LINKS>_TTL_PATH`.
-    links_key: "CONTREFORTS_CONNECTOR_FORGEJO",
-}];
+/// nothing else in this file changes. An entry for a connector that
+/// cannot yet contribute would be exactly the untruthful "feature that
+/// silently contributes nothing" this crate exists to prevent.
+///
+/// Two entries today: `contreforts-connector-forgejo`
+/// (contreforts/contreforts-config-api#4's Part 1) and
+/// `contreforts-connector-stalwart` (contreforts/contreforts-config-api#17),
+/// the first *declaration-only* connector -- it has a `links` key and a
+/// `build.rs` (contreforts-connector-stalwart#16) just like forgejo, so it
+/// contributes here exactly the same way; whether this crate can ever
+/// build a working connector *from* what it contributes is a separate
+/// question this file has no opinion on (see `src/assemble.rs`'s
+/// `DECLARATION_ONLY_KINDS` and `src/registry.rs`'s design note 2).
+const CONNECTORS: &[ConnectorWiring] = &[
+    ConnectorWiring {
+        // The Cargo feature name in this crate's own Cargo.toml.
+        feature: "forgejo",
+        // The connector crate's package name.
+        crate_name: "contreforts-connector-forgejo",
+        // The connector's `links` key, uppercased -- i.e. the `<LINKS>` in
+        // `DEP_<LINKS>_TTL_PATH`.
+        links_key: "CONTREFORTS_CONNECTOR_FORGEJO",
+    },
+    ConnectorWiring {
+        feature: "stalwart",
+        crate_name: "contreforts-connector-stalwart",
+        links_key: "CONTREFORTS_CONNECTOR_STALWART",
+    },
+];
 
 struct ConnectorWiring {
     feature: &'static str,
