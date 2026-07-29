@@ -16,9 +16,10 @@
 //!
 //! What this file itself does, kept deliberately thin:
 //!
-//!   1. For every connector this crate has wired (today:
-//!      `contreforts-connector-forgejo` and `contreforts-connector-stalwart`,
-//!      behind their own `forgejo`/`stalwart` Cargo features -- see
+//!   1. For every connector this crate has wired (today: five --
+//!      `contreforts-connector-forgejo`, `contreforts-connector-stalwart`,
+//!      `contreforts-connector-gitlab`, `contreforts-connector-caldav` and
+//!      `contreforts-connector-o365`, behind their own Cargo features -- see
 //!      `Cargo.toml`), read `CARGO_FEATURE_<X>` and, if
 //!      set, `DEP_<LINKS>_TTL_PATH`. That `DEP_*` var exists because the
 //!      connector is an ORDINARY optional `[dependencies]` entry here, not
@@ -55,15 +56,16 @@ use assemble::FeatureInput;
 /// cannot yet contribute would be exactly the untruthful "feature that
 /// silently contributes nothing" this crate exists to prevent.
 ///
-/// Two entries today: `contreforts-connector-forgejo`
-/// (contreforts/contreforts-config-api#4's Part 1) and
-/// `contreforts-connector-stalwart` (contreforts/contreforts-config-api#17),
-/// the first *declaration-only* connector -- it has a `links` key and a
-/// `build.rs` (contreforts-connector-stalwart#16) just like forgejo, so it
-/// contributes here exactly the same way; whether this crate can ever
-/// build a working connector *from* what it contributes is a separate
-/// question this file has no opinion on (see `src/assemble.rs`'s
-/// `DECLARATION_ONLY_KINDS` and `src/registry.rs`'s design note 2).
+/// Five entries today: `contreforts-connector-forgejo`
+/// (contreforts/contreforts-config-api#4's Part 1), `contreforts-connector-stalwart`
+/// (contreforts/contreforts-config-api#17), the first *declaration-only* connector --
+/// it has a `links` key and a `build.rs` (contreforts-connector-stalwart#16) just
+/// like forgejo, so it contributes here exactly the same way; whether this crate can
+/// ever build a working connector *from* what it contributes is a separate question
+/// this file has no opinion on (see `src/assemble.rs`'s `DECLARATION_ONLY_KINDS` and
+/// `src/registry.rs`'s design note 2) -- and, added by contreforts/contreforts-config-api#21
+/// (C7 step 2), `contreforts-connector-gitlab`, `contreforts-connector-caldav` and
+/// `contreforts-connector-o365`, all three constructible.
 const CONNECTORS: &[ConnectorWiring] = &[
     ConnectorWiring {
         // The Cargo feature name in this crate's own Cargo.toml.
@@ -78,6 +80,24 @@ const CONNECTORS: &[ConnectorWiring] = &[
         feature: "stalwart",
         crate_name: "contreforts-connector-stalwart",
         links_key: "CONTREFORTS_CONNECTOR_STALWART",
+    },
+    // contreforts/contreforts-config-api#21 (C7 step 2): all three constructible,
+    // same wiring shape as forgejo above -- links_key is each crate's own `links`
+    // value, uppercased.
+    ConnectorWiring {
+        feature: "gitlab",
+        crate_name: "contreforts-connector-gitlab",
+        links_key: "CONTREFORTS_CONNECTOR_GITLAB",
+    },
+    ConnectorWiring {
+        feature: "caldav",
+        crate_name: "contreforts-connector-caldav",
+        links_key: "CONTREFORTS_CONNECTOR_CALDAV",
+    },
+    ConnectorWiring {
+        feature: "o365",
+        crate_name: "contreforts-connector-o365",
+        links_key: "CONTREFORTS_CONNECTOR_O365",
     },
 ];
 

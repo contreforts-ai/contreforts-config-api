@@ -150,7 +150,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-#[cfg(feature = "forgejo")]
+#[cfg(any(
+    feature = "forgejo",
+    feature = "gitlab",
+    feature = "caldav",
+    feature = "o365"
+))]
 use contreforts_core::ConnectorError;
 use contreforts_core::ContrefortsConnector;
 
@@ -177,14 +182,34 @@ struct KnownKind {
 /// `assemble::DECLARATION_ONLY_KINDS`) never belongs here, because [`resolve`] checks
 /// `declaration_only_kinds` before ever consulting this table -- an entry here for a
 /// kind that will never have a builder would be dead weight, not a second source of
-/// truth. Deliberately just one entry today: `contreforts-connector-forgejo` is the
-/// only connector with a declaration that is also constructible
-/// (contreforts/contreforts-config-api#4).
-const KNOWN_KINDS: &[KnownKind] = &[KnownKind {
-    kind: "forgejo",
-    feature: "forgejo",
-    compiled_in: cfg!(feature = "forgejo"),
-}];
+/// truth. Four entries today: `contreforts-connector-forgejo`
+/// (contreforts/contreforts-config-api#4) plus, added by
+/// contreforts/contreforts-config-api#21 (C7 step 2), `contreforts-connector-gitlab`,
+/// `contreforts-connector-caldav` and `contreforts-connector-o365` -- all four
+/// implement `ContrefortsConnector` and derive `Serialize`/`Deserialize`, unlike
+/// `"stalwart"` above.
+const KNOWN_KINDS: &[KnownKind] = &[
+    KnownKind {
+        kind: "forgejo",
+        feature: "forgejo",
+        compiled_in: cfg!(feature = "forgejo"),
+    },
+    KnownKind {
+        kind: "gitlab",
+        feature: "gitlab",
+        compiled_in: cfg!(feature = "gitlab"),
+    },
+    KnownKind {
+        kind: "caldav",
+        feature: "caldav",
+        compiled_in: cfg!(feature = "caldav"),
+    },
+    KnownKind {
+        kind: "o365",
+        feature: "o365",
+        compiled_in: cfg!(feature = "o365"),
+    },
+];
 
 /// Builds one connector from its field map. A plain `fn` pointer (not a boxed
 /// closure) so [`real_builders`] can be a flat data table -- looked up, not matched.
@@ -291,12 +316,21 @@ impl std::error::Error for BuildError {}
 /// falsely rejected by looking for a literal top-level key `"auth.typo"` that a
 /// correct nested annotation would never produce either.
 ///
-/// `#[cfg(feature = "forgejo")]`, matching the one connector that calls it today
-/// (`build_forgejo`, below) -- the same reason `require_field` carried this gate
-/// before this issue. A second connector's own `#[cfg(feature = "...")]`-gated
-/// table entry would call this too, without needing to touch this gate: Rust only
-/// requires *a* caller to exist under the active feature set, not a specific one.
-#[cfg(feature = "forgejo")]
+/// `#[cfg(any(feature = "forgejo", feature = "gitlab", feature = "caldav", feature =
+/// "o365"))]`, matching every connector that calls it today (`build_forgejo`,
+/// `build_gitlab`, `build_caldav`, `build_o365`, below) -- the same reason
+/// `require_field` carried this gate before this issue. A new connector's own
+/// `#[cfg(feature = "...")]`-gated table entry would call this too, without needing a
+/// new variant added to this gate if it happened to share an existing feature name,
+/// but a genuinely new feature must be added here: Rust only requires *a* caller to
+/// exist under the active feature set, not a specific one, but the function itself
+/// must still be compiled in for that feature.
+#[cfg(any(
+    feature = "forgejo",
+    feature = "gitlab",
+    feature = "caldav",
+    feature = "o365"
+))]
 fn build_generic<C, T>(
     kind: &str,
     fields: &BTreeMap<String, String>,
@@ -324,15 +358,25 @@ where
     // state construction itself needs.
     let mut flat_owner: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     let mut nested_owner: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    // Which configFields this instance actually supplied -- see the Part 4 loop below.
+    let mut applied: Vec<&str> = Vec::new();
 
     for (declared_name, config_field_name) in config_fields {
         let declared_name = *declared_name;
         let config_field_name = *config_field_name;
-        let value = fields.get(declared_name).ok_or_else(|| {
-            BuildError(format!(
-                "{kind}: field map is missing '{declared_name}', which its declaration requires"
-            ))
-        })?;
+        // A declared field absent from the map is NORMAL for a tagged union: only the
+        // selected variant's fields are ever stored, so caldav's `username`/`password`
+        // are absent whenever `authMode` is `"bearer"`, and present whenever it is
+        // `"basic"` (contreforts/contreforts-config-api#21, found by the first real
+        // union -- the synthetic fixture in #19 supplied every field, so this never
+        // surfaced). A flat list of configFields cannot know which subset a given
+        // instance ought to carry; the connector's own config type does. So skip the
+        // absent field and let deserialization decide, translating its complaint back
+        // to the declared name below.
+        let Some(value) = fields.get(declared_name) else {
+            continue;
+        };
+        applied.push(config_field_name);
 
         // #19, Part 1: split on the *first* dot only -- one level of nesting, see
         // this function's doc comment above for why.
@@ -392,8 +436,13 @@ where
         }
     }
 
-    let config: C = serde_json::from_value(serde_json::Value::Object(object))
-        .map_err(|e| BuildError(format!("{kind}: could not build its runtime config: {e}")))?;
+    let config: C = serde_json::from_value(serde_json::Value::Object(object)).map_err(|e| {
+        let detail = e.to_string();
+        BuildError(format!(
+            "{kind}: could not build its runtime config: {detail}{}",
+            declared_name_hint(&detail, config_fields)
+        ))
+    })?;
 
     // Part 4: `serde_json::to_value` on the constructed config recovers C's real
     // field names -- a configField naming anything else is a typo the connector
@@ -407,6 +456,15 @@ where
         })
         .unwrap_or_default();
     for (declared_name, config_field_name) in config_fields {
+        // Only check the configFields this instance actually supplied. For a tagged
+        // union the constructed config exposes exactly one variant, so `auth.username`
+        // genuinely does not exist on a `bearer` instance -- checking it there would
+        // reject every valid union write (contreforts/contreforts-config-api#21).
+        // A typo in a field the caller did not supply had no effect on *this*
+        // construction, and is caught the moment a write does supply it.
+        if !applied.contains(config_field_name) {
+            continue;
+        }
         if !config_field_exists(&real_fields, config_field_name) {
             return Err(BuildError(format!(
                 "{kind}: contreforts:configField \"{config_field_name}\" (declared on property \
@@ -429,7 +487,12 @@ where
 /// object and the inner key to be one of its keys. A missing outer key, an outer key
 /// present but not an object, or a missing inner key all mean the annotation names
 /// nothing real.
-#[cfg(feature = "forgejo")]
+#[cfg(any(
+    feature = "forgejo",
+    feature = "gitlab",
+    feature = "caldav",
+    feature = "o365"
+))]
 fn config_field_exists(
     real: &serde_json::Map<String, serde_json::Value>,
     config_field_name: &str,
@@ -441,6 +504,36 @@ fn config_field_exists(
             .and_then(|v| v.as_object())
             .map(|inner_map| inner_map.contains_key(inner))
             .unwrap_or(false),
+    }
+}
+
+/// Translates serde's ``missing field `url` `` back into the name the *declaration*
+/// uses for it (`instanceUrl`), so an operator reading the error sees the field they
+/// configured rather than a Rust struct member they have never heard of.
+///
+/// Needed because contreforts/contreforts-config-api#21 stopped treating an absent
+/// declared field as an error in `build_generic` -- absence is normal for a tagged
+/// union -- which moved "this was actually required" from that loop to the connector's
+/// own `Deserialize`. Serde knows the truth; it just reports it in the config type's
+/// vocabulary. Matching on the last path segment covers both flat (`url`) and dotted
+/// (`auth.access_token`) configFields.
+///
+/// Returns an empty string when nothing matches, so the caller can append it blindly.
+fn declared_name_hint(detail: &str, config_fields: &[(&'static str, &'static str)]) -> String {
+    let Some(rest) = detail.split_once("missing field `").map(|(_, r)| r) else {
+        return String::new();
+    };
+    let Some(missing) = rest.split_once('`').map(|(f, _)| f) else {
+        return String::new();
+    };
+    let declared: Vec<&str> = config_fields
+        .iter()
+        .filter(|(_, path)| path.rsplit('.').next() == Some(missing))
+        .map(|(declared, _)| *declared)
+        .collect();
+    match declared.as_slice() {
+        [] => String::new(),
+        names => format!(" -- declared as '{}'", names.join("' / '")),
     }
 }
 
@@ -469,6 +562,78 @@ fn build_forgejo(
     )
 }
 
+/// gitlab's table entry -- copies `build_forgejo`'s pattern exactly
+/// (contreforts/contreforts-config-api#21, C7 step 2). No connector field name (e.g.
+/// `"instanceUrl"`, `"token"`) appears anywhere in this crate -- those live only in
+/// `declaration.ttl`, in `contreforts-connector-gitlab`.
+#[cfg(feature = "gitlab")]
+fn build_gitlab(
+    fields: &BTreeMap<String, String>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
+    use contreforts_connector_gitlab::{GitlabConfig, GitlabConnector};
+
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "gitlab")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
+
+    build_generic::<GitlabConfig, GitlabConnector>(
+        "gitlab",
+        fields,
+        config_fields,
+        GitlabConnector::new,
+    )
+}
+
+/// caldav's table entry -- copies `build_forgejo`'s pattern exactly
+/// (contreforts/contreforts-config-api#21, C7 step 2). `CaldavConfig` nests its auth
+/// union behind `auth: CaldavAuth` (`#[serde(tag = "type", rename_all =
+/// "snake_case")]`), reached through `build_generic` via `declaration.ttl`'s dotted
+/// `contreforts:configField "auth.type"` / `"auth.username"` / `"auth.password"` /
+/// `"auth.token"` annotations (contreforts/contreforts-config-api#20) -- nothing
+/// connector-specific here, `build_generic` alone is what makes the nested
+/// deserialization work.
+#[cfg(feature = "caldav")]
+fn build_caldav(
+    fields: &BTreeMap<String, String>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
+    use contreforts_connector_caldav::{CaldavConfig, CaldavConnector};
+
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "caldav")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
+
+    build_generic::<CaldavConfig, CaldavConnector>(
+        "caldav",
+        fields,
+        config_fields,
+        CaldavConnector::new,
+    )
+}
+
+/// o365's table entry -- copies `build_forgejo`'s pattern exactly
+/// (contreforts/contreforts-config-api#21, C7 step 2). `O365Config` nests its auth
+/// union behind `auth: O365Auth` (`#[serde(tag = "type", rename_all =
+/// "snake_case")]`), reached the same way `build_caldav` reaches `CaldavAuth`, via
+/// dotted `contreforts:configField` paths on `declaration.ttl`.
+#[cfg(feature = "o365")]
+fn build_o365(
+    fields: &BTreeMap<String, String>,
+) -> Result<Box<dyn ContrefortsConnector>, BuildError> {
+    use contreforts_connector_o365::{O365Config, O365Connector};
+
+    let config_fields = crate::CONTRIBUTORS
+        .iter()
+        .find(|c| c.kind == "o365")
+        .map(|c| c.config_fields)
+        .unwrap_or(&[]);
+
+    build_generic::<O365Config, O365Connector>("o365", fields, config_fields, O365Connector::new)
+}
+
 /// The real, `#[cfg]`-gated builder table: exactly one entry per connector whose
 /// Cargo feature is on for this build. This is the only table a real call to
 /// [`build`] consults; [`resolve`] takes it (and [`KNOWN_KINDS`]) as plain
@@ -483,6 +648,12 @@ fn real_builders() -> Vec<(&'static str, BuildFn)> {
     vec![
         #[cfg(feature = "forgejo")]
         ("forgejo", build_forgejo as BuildFn),
+        #[cfg(feature = "gitlab")]
+        ("gitlab", build_gitlab as BuildFn),
+        #[cfg(feature = "caldav")]
+        ("caldav", build_caldav as BuildFn),
+        #[cfg(feature = "o365")]
+        ("o365", build_o365 as BuildFn),
     ]
 }
 
@@ -897,13 +1068,16 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("typo"), "got: {message}");
 
-        // Also true against the *real* tables today: "gitlab" has no declaration and
-        // is not wired into KNOWN_KINDS at all yet (C7), so it is unknown, not merely
-        // feature-gated-off.
+        // Also true against the *real* tables today: "erpnext" has no declaration at
+        // all yet (contreforts/contreforts-config-api#21's own "Explicitly out of
+        // scope" -- ERPNext and Pennylane need Serialize/Deserialize derives in their
+        // own repos first) and is not wired into KNOWN_KINDS, so it is unknown, not
+        // merely feature-gated-off. "gitlab" no longer stands in for this case: C7
+        // step 2 (contreforts/contreforts-config-api#21) wired it into KNOWN_KINDS.
         // `Box<dyn ContrefortsConnector>` is not `Debug`, so `unwrap_err` (which
         // requires the `Ok` side to be `Debug` too) does not work here -- `.err()`
         // does not have that requirement.
-        let real_err = build("gitlab", &BTreeMap::new()).err().unwrap();
+        let real_err = build("erpnext", &BTreeMap::new()).err().unwrap();
         assert!(matches!(
             real_err,
             RegistryError::NoSuchKind(NoSuchKind::UnknownKind { .. })
@@ -931,7 +1105,7 @@ mod tests {
     #[cfg(feature = "stalwart")]
     #[test]
     fn stalwart_kind_resolves_to_declaration_only_through_the_real_registry() {
-        // Unlike `unknown_kind_is_distinguished_and_suggests_a_typo`'s "gitlab" check
+        // Unlike `unknown_kind_is_distinguished_and_suggests_a_typo`'s "erpnext" check
         // above, this exercises the real `assemble::DECLARATION_ONLY_KINDS` and
         // `KNOWN_KINDS` tables, not synthetic ones -- the first real, non-synthetic
         // input this module's DeclarationOnly case has ever seen
@@ -989,6 +1163,118 @@ mod tests {
         let err = build("forgejo", &fields).err().unwrap();
         let message = err.to_string();
         assert!(message.contains("instanceUrl"), "got: {message}");
+    }
+
+    #[cfg(feature = "gitlab")]
+    #[test]
+    fn gitlab_kind_resolves_to_a_working_connector() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://gitlab.example.com".to_string(),
+        );
+        fields.insert("token".to_string(), "tok".to_string());
+
+        let connector = build("gitlab", &fields).expect("gitlab must build");
+        assert_eq!(connector.source_name(), "gitlab");
+    }
+
+    // ── the two tagged unions, both variants each ────────────────────────────
+    //
+    // contreforts/contreforts-config-api#21. These are the first construction of a
+    // connector whose runtime config is *nested* -- `CaldavConfig.auth` and
+    // `O365Config.auth` are `#[serde(tag = "type", rename_all = "snake_case")]` enums,
+    // reached only through the dotted `contreforts:configField` paths added by
+    // contreforts/contreforts-config-api#20, which until now had been exercised solely
+    // against a synthetic config type in this module's own tests.
+    //
+    // Both variants of each union are built deliberately: a discriminator that only
+    // ever selects one variant proves half the mechanism. The `authMode` values here
+    // are the ones `contreforts-kg` really writes, and they work untranslated because
+    // they are already serde's `rename_all = "snake_case"` variant names.
+
+    #[cfg(feature = "caldav")]
+    #[test]
+    fn caldav_builds_its_basic_auth_variant_through_dotted_config_fields() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://dav.example.com".to_string(),
+        );
+        fields.insert("authMode".to_string(), "basic".to_string());
+        fields.insert("username".to_string(), "alice".to_string());
+        fields.insert("password".to_string(), "pw".to_string());
+
+        let connector = build("caldav", &fields).expect("caldav basic must build");
+        assert_eq!(connector.source_name(), "caldav");
+    }
+
+    #[cfg(feature = "caldav")]
+    #[test]
+    fn caldav_builds_its_bearer_auth_variant_too() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://dav.example.com".to_string(),
+        );
+        fields.insert("authMode".to_string(), "bearer".to_string());
+        fields.insert("token".to_string(), "tok".to_string());
+
+        let connector = build("caldav", &fields).expect("caldav bearer must build");
+        assert_eq!(connector.source_name(), "caldav");
+    }
+
+    #[cfg(feature = "o365")]
+    #[test]
+    fn o365_builds_its_client_credentials_variant_through_dotted_config_fields() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert("authMode".to_string(), "client_credentials".to_string());
+        fields.insert("tenantId".to_string(), "tenant".to_string());
+        fields.insert("clientId".to_string(), "client".to_string());
+        fields.insert("clientSecret".to_string(), "secret".to_string());
+
+        let connector = build("o365", &fields).expect("o365 client_credentials must build");
+        assert_eq!(connector.source_name(), "o365");
+    }
+
+    #[cfg(feature = "o365")]
+    #[test]
+    fn o365_builds_its_delegated_variant_too() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "main".to_string());
+        fields.insert("authMode".to_string(), "delegated".to_string());
+        // `token` is declared, and maps to `auth.access_token` -- a genuine name
+        // mismatch that exists nowhere but in the declaration's configField.
+        fields.insert("token".to_string(), "access".to_string());
+
+        let connector = build("o365", &fields).expect("o365 delegated must build");
+        assert_eq!(connector.source_name(), "o365");
+    }
+
+    /// `label` carries no `contreforts:configField` in any of the five declarations,
+    /// so it is absent from every configField mapping and can never reach a runtime
+    /// config. Asserted here against a *real* connector with a nested config rather
+    /// than assumed from the flat case.
+    #[cfg(feature = "caldav")]
+    #[test]
+    fn label_reaches_no_config_field_on_a_nested_connector_either() {
+        let mut fields = BTreeMap::new();
+        fields.insert("label".to_string(), "identity-not-config".to_string());
+        fields.insert(
+            "instanceUrl".to_string(),
+            "https://dav.example.com".to_string(),
+        );
+        fields.insert("authMode".to_string(), "bearer".to_string());
+        fields.insert("token".to_string(), "tok".to_string());
+        // Not declared by caldav at all -- must be ignored, not error.
+        fields.insert("somethingUndeclared".to_string(), "x".to_string());
+
+        let connector = build("caldav", &fields).expect("caldav must build");
+        assert_eq!(connector.source_name(), "caldav");
     }
 
     #[cfg(not(feature = "forgejo"))]

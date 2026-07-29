@@ -27,6 +27,13 @@ forgejo = ["dep:contreforts-connector-forgejo"]
 # stored configuration is still validated against its declaration, which
 # is why this feature exists at all (contreforts/contreforts-config-api#17).
 stalwart = ["dep:contreforts-connector-stalwart"]
+# contreforts/contreforts-config-api#21 (C7 step 2): the first three
+# connectors wired here after forgejo, all constructible (they implement
+# `ContrefortsConnector` and derive `Serialize`/`Deserialize`, unlike
+# stalwart above) -- see registry.rs's build_gitlab/build_caldav/build_o365.
+gitlab = ["dep:contreforts-connector-gitlab"]
+caldav = ["dep:contreforts-connector-caldav"]
+o365 = ["dep:contreforts-connector-o365"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -42,6 +49,12 @@ contreforts-connector-forgejo = { path = "../../contreforts-connector-forgejo", 
 # `DEP_CONTREFORTS_CONNECTOR_STALWART_TTL_PATH` propagation reason as
 # contreforts-connector-forgejo above.
 contreforts-connector-stalwart = { path = "../../contreforts-connector-stalwart", optional = true }
+# contreforts/contreforts-config-api#21: same shape as forgejo/stalwart above --
+# an ordinary optional dependency (not [build-dependencies]), for the identical
+# DEP_<LINKS>_TTL_PATH propagation reason.
+contreforts-connector-gitlab = { path = "../../contreforts-connector-gitlab", optional = true }
+contreforts-connector-caldav = { path = "../../contreforts-connector-caldav", optional = true }
+contreforts-connector-o365 = { path = "../../contreforts-connector-o365", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,
