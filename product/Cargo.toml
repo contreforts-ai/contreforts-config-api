@@ -112,3 +112,14 @@ oxigraph = "0.5"
 # job is assembly and registration, not validation, and contreforts-kg is
 # never needed by a consumer of the library target -- only by this one test.
 contreforts-kg = { path = "../../contreforts-kg" }
+# contreforts/contreforts-kg#30's remaining item (contreforts-workspace#61): the real
+# end-to-end acceptance test for the orchestrator-wiring seam, `tests/orchestrator_entity_
+# sync.rs`. Drives `contreforts_kg::SyncOrchestrator::pull_all`/`reconcile` against a minimal
+# test-double `ContrefortsConnector` (not a live network call -- see that file's own doc
+# comment) fed by the REAL, embedded `DECLARATION_TTL` of forgejo/erpnext. `async-trait`/
+# `chrono`/`tokio` are needed only to implement that trait and drive its `async fn`s from a
+# test; none of this crate's own library code is async. Dev-only, same reasoning as
+# `contreforts-kg` above.
+async-trait = "0.1"
+chrono = "0.4"
+tokio = { version = "1", features = ["macros", "rt"] }
