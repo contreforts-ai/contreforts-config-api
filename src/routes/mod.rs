@@ -6,5 +6,6 @@ pub mod graph;
 pub mod health;
 pub mod knowledge_bases;
 pub mod mappings;
+pub mod product_graph;
 pub mod sparql_templates;
 pub mod vector_stores;
