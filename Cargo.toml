@@ -24,6 +24,12 @@ oxigraph = { workspace = true }
 
 contreforts-core = { workspace = true }
 contreforts-kg = { workspace = true }
+# contreforts-config-api#27: the product-graph route (routes/product_graph.rs) walks
+# contreforts_product::PRODUCT_GRAPH_TTL kind-by-kind via contreforts_declaration::declarations()
+# -- this crate needs the typed Declaration/PropertyShape/DeclarationVariant model directly, not
+# just contreforts-product's ContributorInfo summary. Same path shape contreforts-connector-gitlab's
+# own Cargo.toml already uses for the identical dependency.
+contreforts-declaration = { path = "../contreforts-core/declaration" }
 # contreforts-config-api#13: this crate is the composition root -- it obtains the product
 # graph and builds the one server-side ConnectorValidator (src/validator.rs) that
 # worker.rs:152 uses for every connector write. `features = ["forgejo", "stalwart", "gitlab",

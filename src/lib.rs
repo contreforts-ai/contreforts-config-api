@@ -87,6 +87,7 @@ use tower_http::cors::{Any, CorsLayer};
 /// | GET DELETE | `/companies/{slug}/sparql-templates/{label}` |
 /// | POST | `/companies/{slug}/sparql-templates/ensure-defaults` |
 /// | POST | `/graph/sparql/query`, `/graph/sparql/update` |
+/// | GET | `/product-graph/connectors`, `/product-graph/connectors/{kind}` |
 ///
 /// CORS comes from `WEBUI_ORIGIN` when set (comma-separated allow-list),
 /// otherwise `Any`.
@@ -102,6 +103,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::agent_defs::routes())
         .merge(routes::sparql_templates::routes())
         .merge(routes::graph::routes())
+        .merge(routes::product_graph::routes())
         .with_state(state);
 
     Router::new().nest("/api/v1", api).layer(cors_layer())
