@@ -205,12 +205,13 @@ fn combined_declarations_resolve_each_declaring_connectors_own_class_iri() {
     ];
 
     for (source, kind, expected_class_iri) in expectations {
-        let resolved = declarations.resolve_class_iri(source, kind).unwrap_or_else(|e| {
-            panic!("resolving {source}'s declared class for kind \"{kind}\" failed: {e}")
-        });
+        let resolved = declarations
+            .resolve_class_iri(source, kind)
+            .unwrap_or_else(|e| {
+                panic!("resolving {source}'s declared class for kind \"{kind}\" failed: {e}")
+            });
         assert_eq!(
-            resolved,
-            expected_class_iri,
+            resolved, expected_class_iri,
             "{source}'s own declaration_ttl(), supplied through the ContrefortsConnector trait \
              method (contreforts-core#28), should resolve kind \"{kind}\" to its own class \
              <{expected_class_iri}> -- got <{resolved}>. This fails naming the wrong IRI if \
