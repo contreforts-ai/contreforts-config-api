@@ -5,11 +5,16 @@
 //! file or anything it calls.
 //!
 //! `contreforts-kg` cannot write this test itself. It must not depend on any
-//! connector crate -- `contreforts-connector-stalwart` already depends on
-//! `contreforts-kg`, so the reverse edge would be a cycle -- so the best it can do
-//! (contreforts-kg#21) is a pasted excerpt of `declaration.ttl` in its own tests:
-//! faithful the day it was written, but nothing detects drift if the real
-//! declaration changes underneath it. `contreforts-product` is the one place in the
+//! connector crate -- so the best it can do (contreforts-kg#21) is a pasted excerpt
+//! of `declaration.ttl` in its own tests: faithful the day it was written, but
+//! nothing detects drift if the real declaration changes underneath it.
+//! (CORRECTED 2026-08-01, contreforts-kg#45 item 3: this used to justify the "must
+//! not depend on any connector crate" rule with "`contreforts-connector-stalwart`
+//! already depends on `contreforts-kg`, so the reverse edge would be a cycle" --
+//! false today, verified against every connector's `Cargo.toml`: none depends on
+//! `contreforts-kg`. See `tests/declaration_ttl_supply_seam.rs`'s doc comment for
+//! the verification. The rule itself is unaffected.)
+//! `contreforts-product` is the one place in the
 //! tree that depends on both the connector crate (to assemble
 //! [`contreforts_product::PRODUCT_GRAPH_TTL`] from its real, on-disk
 //! `declaration.ttl`) *and*, here, `contreforts-config` (as a dev-dependency only --

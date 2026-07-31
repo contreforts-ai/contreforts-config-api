@@ -43,12 +43,21 @@
 //!
 //! ## Why not `contreforts-kg` or `contreforts-config-api` itself
 //!
-//! `contreforts-kg` cannot host this: `contreforts-connector-stalwart`
-//! already depends on `contreforts-kg`, so `contreforts-kg` depending on
-//! the connectors (to read their declarations) would be a cycle. `kg`
+//! `contreforts-kg` cannot host this: `contreforts-kg` must never depend
+//! on the connectors (to read their declarations) -- that dependency
+//! direction is banned regardless (contreforts-config-api#26). `kg`
 //! cannot generate the product graph -- it can only receive it as data,
 //! which is exactly [`PRODUCT_GRAPH_TTL`]'s shape below: a plain
 //! `&'static str`, zero dependency on this crate or any connector.
+//!
+//! CORRECTED 2026-08-01 (contreforts-kg#45 item 3, stale-claim instance 5): this paragraph
+//! previously read "`contreforts-connector-stalwart` already depends on `contreforts-kg`, so
+//! `contreforts-kg` depending on the connectors ... would be a cycle". That premise is false:
+//! no connector's `Cargo.toml` depends on `contreforts-kg` today (verified across all seven;
+//! stalwart's dependency was dropped by a prior D8 rewiring -- see
+//! `tests/declaration_ttl_supply_seam.rs`'s doc comment for the verification). The conclusion
+//! (`contreforts-kg` cannot host this crate) is unaffected -- it does not need a cycle as its
+//! reason.
 //!
 //! `contreforts-config-api` itself does need the product graph (it is the
 //! composition root), but so does `dslabs/erp-sync`, which must not

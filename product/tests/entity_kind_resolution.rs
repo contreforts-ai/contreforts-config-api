@@ -11,10 +11,18 @@
 //! real connector's declaration (an ordinary dependency, so its build.rs can assemble
 //! `PRODUCT_GRAPH_TTL`) and `contreforts-kg` (a dev-dependency only here, matching
 //! `tests/end_to_end.rs`'s own precedent) -- `contreforts-kg` itself must never depend on a
-//! connector crate (`contreforts-connector-stalwart` already depends on `contreforts-kg`, so
-//! the reverse edge would be a cycle, contreforts-workspace#28 fact 2), and a connector crate
-//! must never depend on `contreforts-kg` either (contreforts-config-api#26: six such tests were
-//! deleted for exactly that layering violation).
+//! connector crate, and a connector crate must never depend on `contreforts-kg` either
+//! (contreforts-config-api#26: six such tests were deleted for exactly that layering
+//! violation).
+//!
+//! CORRECTED 2026-08-01 (contreforts-kg#45 item 3, stale-claim instance 4): this paragraph
+//! previously gave "`contreforts-connector-stalwart` already depends on `contreforts-kg`, so the
+//! reverse edge would be a cycle" as the reason `contreforts-kg` must never depend on a
+//! connector crate. That premise is false: no connector's `Cargo.toml` depends on
+//! `contreforts-kg` today (verified across all seven; stalwart's dependency was dropped by a
+//! prior D8 rewiring -- see `tests/declaration_ttl_supply_seam.rs`'s doc comment for the
+//! verification). The layering rule itself (`contreforts-kg` never depends on a connector
+//! crate) still holds -- it just no longer rests on a cycle that does not exist.
 //!
 //! Gated on the `forgejo` and `o365` features, matching `tests/end_to_end.rs`'s own gating
 //! idiom -- without both, the relevant `DECLARATION_TTL` constant does not exist to import.
