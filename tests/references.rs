@@ -9,6 +9,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use common::{harness, request, seed_company, seed_vector_store};
+use contreforts_config::ConfigGraph;
+use contreforts_declaration::ConnectorDeclarations;
 
 #[tokio::test]
 async fn knowledge_base_requires_an_existing_vector_store() {
@@ -289,6 +291,94 @@ async fn deleting_a_referenced_knowledge_base_is_refused() {
         None,
     )
     .await;
+    let (status, _) = request(
+        &h.router,
+        Method::DELETE,
+        "/api/v1/companies/acme/knowledge-bases/docs",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// D9 review (contreforts-workspace#58): the route-level guard this endpoint used to run by hand
+/// (`routes/knowledge_bases.rs`, pre-D9) only ever checked agents -- a KB deleted out from under a
+/// connector that still targeted it was never caught at the HTTP layer at all. `ConfigGraph::
+/// remove_knowledge_base`'s crate-level guard is supposed to close exactly that gap, but nothing
+/// in this crate's own test suite drove a connector-blocked delete through the real router before
+/// this test -- `contreforts-config`'s `tests/kb_delete_guard.rs` proves the crate-level guard in
+/// isolation, not that this route actually surfaces it. There is no HTTP route yet to link a
+/// connector to a target KB (`ConfigGraph::set_connector_target_kb` is not wired to any endpoint
+/// in this crate), so the link is written directly against the harness's own store -- the same
+/// technique `tests/sparql_update_guard.rs` already uses via `h.state.service.store()` -- while
+/// the delete itself goes through the real `DELETE` route, exactly like the agent case above.
+#[tokio::test]
+async fn deleting_a_kb_still_targeted_by_a_connector_is_refused_through_the_route() {
+    let h = harness();
+    seed_company(&h.router, "acme").await;
+    seed_vector_store(&h.router, "acme", "primary").await;
+    request(
+        &h.router,
+        Method::POST,
+        "/api/v1/companies/acme/knowledge-bases",
+        Some(json!({ "label": "docs", "graph": null, "vector_store_label": "primary" })),
+    )
+    .await;
+    request(
+        &h.router,
+        Method::POST,
+        "/api/v1/companies/acme/connectors",
+        Some(json!({
+            "type": "forgejo",
+            "label": "main",
+            "url": "https://git.example.com",
+            "token": "tok"
+        })),
+    )
+    .await;
+
+    // No HTTP route exists to set a connector's target KB (see doc comment above) -- write the
+    // link directly against the store the harness's own router serves, then drive the delete
+    // through the real route.
+    let store = h.state.service.store();
+    ConfigGraph::new(&store, ConnectorDeclarations::none())
+        .set_connector_target_kb("acme", "forgejo", Some("main"), "docs")
+        .expect("linking the connector to the KB succeeds");
+
+    let (status, body) = request(
+        &h.router,
+        Method::DELETE,
+        "/api/v1/companies/acme/knowledge-bases/docs",
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a KB a connector still targets must be refused through the real route, exactly like the \
+         agent case -- this is exactly what the route-level agent-only guard removed by D9 used \
+         to miss"
+    );
+    assert!(
+        body["error"].as_str().unwrap().contains("forgejo")
+            || body["error"].as_str().unwrap().contains("main"),
+        "the refusal must name the offending connector, got: {body:?}"
+    );
+
+    // The refused delete must not have touched the KB, and the route must still report it.
+    let (status, _) = request(
+        &h.router,
+        Method::GET,
+        "/api/v1/companies/acme/knowledge-bases/docs",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Drop the connector's link and the knowledge base becomes deletable through the same route.
+    ConfigGraph::new(&store, ConnectorDeclarations::none())
+        .remove_connector("acme", "forgejo", Some("main"))
+        .expect("removing the connector succeeds");
     let (status, _) = request(
         &h.router,
         Method::DELETE,
