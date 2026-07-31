@@ -21,9 +21,26 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 oxigraph = { workspace = true }
+# contreforts-workspace#58 D7: the raw SPARQL `update` route (routes/graph.rs) parses every
+# update with `spargebra::SparqlParser` to inspect its operations structurally before letting it
+# reach the store -- a regex/substring check on the update text is bypassable by re-spelling the
+# same write, per the design (issue #58 comment 7996). Pinned to 0.4.6, the exact version
+# `Cargo.lock` already resolves for `oxigraph` 0.5.9's own internal use of `spargebra` -- a
+# version cargo did not unify would give a distinct `spargebra::Update` type, and this guard
+# would be inspecting a parse of its own rather than the one `worker.rs`'s
+# `WriteCommand::SparqlUpdate` arm (via `oxigraph::sparql::SparqlEvaluator`) actually executes.
+# Verified with `cargo tree -p contreforts-config-api -i spargebra` after adding this.
+spargebra = "0.4.6"
 
 contreforts-core = { workspace = true }
 contreforts-kg = { workspace = true }
+# contreforts-workspace#58 D7: the guard needs `contreforts_config::PRODUCT_GRAPH` (the reserved
+# graph's IRI) and `ConfigGraph::list_kg_instances()` (the registered KG instances whose
+# `iri_prefix` also must not be written through this route). Reached directly rather than
+# through `contreforts-kg`'s `config_graph` re-export shim (ruling on contreforts-workspace#58):
+# that shim is deleted by D8, so adding new forwarding surface to it now is work D8 would have to
+# undo. `contreforts-config` is already a `[workspace.dependencies]` entry.
+contreforts-config = { workspace = true }
 # contreforts-config-api#27: the product-graph route (routes/product_graph.rs) walks
 # contreforts_product::PRODUCT_GRAPH_TTL kind-by-kind via contreforts_declaration::declarations()
 # -- this crate needs the typed Declaration/PropertyShape/DeclarationVariant model directly, not
