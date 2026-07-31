@@ -76,3 +76,9 @@ path = "src/main.rs"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+# contreforts-workspace#58 D8 part 2b: tests/common/mod.rs's harness() and
+# tests/startup_migration.rs both need a real filesystem path for
+# contreforts_config::ConfigStore::open (no in-memory variant exists on that type, unlike
+# contreforts-kg's GraphStore::in_memory used before this rewiring) -- same plain-version pin
+# contreforts-config's and contreforts-kg's own manifests already use for this identical need.
+tempfile = "3"

@@ -1,9 +1,25 @@
 //! Shared test harness.
 //!
-//! Spins up an in-memory `GraphStore`, the write actor, the broadcast event bus
-//! and the full axum `Router`, so each test exercises the same wiring the
-//! binary uses. Every test gets its own store — no shared state, no ordering
-//! dependencies.
+//! Spins up a `ConfigStore` at a fresh tempdir, the write actor, the broadcast event bus and the
+//! full axum `Router`, so each test exercises the same wiring the binary uses. Every test gets
+//! its own store — no shared state, no ordering dependencies.
+//!
+//! contreforts-workspace#58 D8 part 2b, comment 8020's re-verification: this crate opens a store
+//! solely to reach `ConfigGraph` -- one handle, on `contreforts-config`, never a second KG-data
+//! handle. `spawn_writer`/`ConfigService::new` still take `Arc<contreforts_kg::GraphStore>` today
+//! (via `contreforts-kg`'s `config_graph` re-export shim, deleted this same phase --
+//! `crates/contreforts-kg/tests/config_graph_shim_deleted.rs`); this harness now builds a
+//! `contreforts_config::ConfigStore` instead, so passing it to either function is a type
+//! mismatch against current `develop` -- **sanctioned compile-error RED**
+//! (`crates/contreforts-kg/CONTRIBUTING.md` §3). Every test in this crate's `tests/` directory
+//! that goes through `harness()` (directly or via `mod common;`) fails to build while this file
+//! does -- expected: `cargo test --workspace` is unrunnable for the duration of this phase, per
+//! the task's own RED discipline.
+//!
+//! `ConfigStore` is not `Arc`-wrapped here, unlike the `Arc<GraphStore>` this file replaces: it
+//! already wraps an `Arc<Store>` internally and documents itself as cheap to clone (see its own
+//! doc comment in `contreforts-config/src/lib.rs`). This is a judgment call, not a mandate --
+//! flagged in the task report for a2 rather than treated as the only possible shape.
 
 use std::sync::Arc;
 
@@ -16,32 +32,32 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tower::ServiceExt;
 
+use contreforts_config::ConfigStore;
 use contreforts_config_api::{
     AppState, ConfigEvent, ConfigService, build_connector_validator, build_router,
     service::DEFAULT_READ_CONCURRENCY, spawn_writer,
 };
-use contreforts_kg::GraphStore;
 
 #[allow(dead_code)]
 pub struct TestHarness {
     pub router: Router,
     pub state: AppState,
     pub events: broadcast::Receiver<ConfigEvent>,
+    /// Kept alive for the harness's whole lifetime -- dropping it removes the directory
+    /// `ConfigStore::open` below is backed by. Never read directly; its only job is outliving
+    /// `state`/`router`.
+    _config_dir: tempfile::TempDir,
 }
 
 pub fn harness() -> TestHarness {
-    let store = Arc::new(GraphStore::in_memory().expect("in-memory store opens"));
+    let config_dir = tempfile::tempdir().expect("tempdir for config store");
+    let store = ConfigStore::open(config_dir.path()).expect("config store opens");
     let (event_tx, events) = broadcast::channel(64);
     // contreforts-config-api#13: exercise the same real, compiled-in product graph the binary
     // does -- not a synthetic validator -- so these HTTP-layer tests prove the actual wiring,
     // acceptance-test included.
     let validator = Arc::new(build_connector_validator().expect("real product graph validates"));
-    let command_tx = spawn_writer(
-        Arc::clone(&store),
-        event_tx.clone(),
-        16,
-        Arc::clone(&validator),
-    );
+    let command_tx = spawn_writer(store.clone(), event_tx.clone(), 16, Arc::clone(&validator));
     let service = Arc::new(ConfigService::new(
         store,
         command_tx,
@@ -55,6 +71,7 @@ pub fn harness() -> TestHarness {
         router,
         state,
         events,
+        _config_dir: config_dir,
     }
 }
 
