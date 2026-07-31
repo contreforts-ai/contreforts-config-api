@@ -241,7 +241,29 @@ pub fn assemble(declarations: &[(String, String)]) -> Result<Assembled, Vec<Asse
         return Err(errors);
     }
 
+    // contreforts/contreforts-config-api#35: core's own canonical SKOS concept scheme is
+    // unioned in unconditionally -- not just when a connector contributes something, and
+    // not just when a connector's own alignment references it. Before
+    // contreforts/contreforts-workspace#83, each connector's declaration.ttl hand-restated
+    // a core: stub, so it rode into this union by accident; #83 (correctly) deleted those
+    // stubs since core now owns that definition, but nothing replaced them here, leaving
+    // every core: alignment target (skos:exactMatch/closeMatch) a dangling reference in the
+    // assembled/persisted product graph. Core's vocabulary is core's own, not a function of
+    // which connectors happen to be enabled -- see this issue's own text, and the two
+    // `assemble.rs` tests this decision settles
+    // (`empty_declaration_set_assembles_to_the_core_concepts_scheme_alone` and
+    // `disabled_connector_contributing_nothing_still_unions_core_concepts`).
+    let concepts_graph = read_graph(contreforts_declaration::CONCEPTS_TTL).map_err(|e| {
+        vec![AssembleError(format!(
+            "contreforts_declaration::CONCEPTS_TTL failed to parse -- this is a bug in \
+             contreforts-declaration, not in any connector: {e}"
+        ))]
+    })?;
+
     let mut union = Graph::new();
+    for triple in concepts_graph.iter() {
+        union.insert(triple);
+    }
     for (_, graph) in &graphs {
         for triple in graph.iter() {
             union.insert(triple);
@@ -592,6 +614,132 @@ mod tests {
         shared:DuplicateTerm a rdf:Property .
     "#;
 
+    // SYNTH_A plus one subject that REFERENCES a real core: concept as the object of
+    // skos:closeMatch -- never DEFINES one, so it stays legal under D2's tightened
+    // carve-out (contreforts-core's lint/core_ns.rs, contreforts/contreforts-workspace#83)
+    // -- modelled directly on the real shape contreforts-connector-forgejo's own
+    // declaration.ttl uses for `forgejo:Organization skos:closeMatch core:customer`.
+    // contreforts/contreforts-config-api#35: exercises the anti-dangling-reference
+    // invariant -- `core:customer` must resolve to a subject-position definition in the
+    // assembled graph, which requires `assemble()` to union
+    // `contreforts_declaration::CONCEPTS_TTL` in.
+    const SYNTH_A_WITH_CORE_ALIGNMENT: &str = r#"
+        @prefix sh:           <http://www.w3.org/ns/shacl#> .
+        @prefix xsd:          <http://www.w3.org/2001/XMLSchema#> .
+        @prefix rdfs:         <http://www.w3.org/2000/01/rdf-schema#> .
+        @prefix skos:         <http://www.w3.org/2004/02/skos/core#> .
+        @prefix core:         <https://contreforts.ds-labs.org/ontologies/core#> .
+        @prefix contreforts:  <https://contreforts.ds-labs.org/ontologies/declaration#> .
+        @prefix a:            <https://contreforts.ds-labs.org/ontologies/synth-a#> .
+
+        a:ConnectorAShape a sh:NodeShape ;
+            sh:targetClass a:ConnectorA ;
+            contreforts:category "test-only" ;
+            sh:property [
+                sh:path a:label ;
+                sh:name "Label" ;
+                sh:datatype xsd:string ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+                sh:order 1 ;
+            ] .
+
+        a:Widget a rdfs:Class ;
+            rdfs:label "Synthetic widget" ;
+            skos:closeMatch core:customer .
+    "#;
+
+    /// Every `skos:exactMatch`/`skos:closeMatch` OBJECT in `graph` that does not also
+    /// appear as a NamedNode SUBJECT somewhere in that same `graph` -- the anti-dangling-
+    /// reference invariant contreforts/contreforts-config-api#35 exists to establish,
+    /// generic over which connector(s) contributed the reference (and over how many
+    /// concepts core ships), so it stays true as more connectors add their own
+    /// alignments (this issue's own E4 follow-up will add five more).
+    fn dangling_alignment_targets(graph: &Graph) -> Vec<String> {
+        use oxigraph::model::{NamedNodeRef, NamedOrBlankNodeRef, TermRef};
+        const SKOS_EXACT_MATCH: NamedNodeRef<'static> =
+            NamedNodeRef::new_unchecked("http://www.w3.org/2004/02/skos/core#exactMatch");
+        const SKOS_CLOSE_MATCH: NamedNodeRef<'static> =
+            NamedNodeRef::new_unchecked("http://www.w3.org/2004/02/skos/core#closeMatch");
+
+        let defined_subjects: std::collections::BTreeSet<String> = graph
+            .iter()
+            .filter_map(|t| match t.subject {
+                NamedOrBlankNodeRef::NamedNode(n) => Some(n.as_str().to_string()),
+                _ => None,
+            })
+            .collect();
+
+        graph
+            .iter()
+            .filter(|t| t.predicate == SKOS_EXACT_MATCH || t.predicate == SKOS_CLOSE_MATCH)
+            .filter_map(|t| match t.object {
+                TermRef::NamedNode(n) => Some(n.as_str().to_string()),
+                _ => None,
+            })
+            .filter(|iri| !defined_subjects.contains(iri.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn assemble_unions_core_concepts_scheme_alongside_connector_contributions() {
+        // Companion to the two zero-triple tests above: the union is unconditional, so
+        // it must show up EVERY time, not just when nothing else contributed. Proves
+        // the "core's vocabulary is core's own" reading against a case with a real
+        // (synthetic) contributor present, not just the empty-input edge case.
+        let concepts_only = read_graph(contreforts_declaration::CONCEPTS_TTL)
+            .expect("contreforts_declaration::CONCEPTS_TTL must parse as Turtle");
+        let synth_a_only = read_graph(SYNTH_A).expect("SYNTH_A must parse as Turtle on its own");
+
+        let declarations = vec![("synth-a".to_string(), SYNTH_A.to_string())];
+        let assembled = assemble(&declarations)
+            .unwrap_or_else(|e| panic!("SYNTH_A alone must assemble; got: {:?}", e));
+
+        assert_eq!(
+            assembled.triple_count,
+            concepts_only.len() + synth_a_only.len(),
+            "the assembled graph must be exactly the union of the contributing \
+             connector(s) AND core's own concept scheme ({} + {} triple(s)); got {}",
+            synth_a_only.len(),
+            concepts_only.len(),
+            assembled.triple_count
+        );
+        assert!(assembled.graph_turtle.contains("CoreConcepts"));
+        assert!(assembled.graph_turtle.contains("synth-a"));
+    }
+
+    #[test]
+    fn every_alignment_target_resolves_to_a_definition_in_the_assembled_graph() {
+        // The single test that would have caught contreforts/contreforts-config-api#35:
+        // SYNTH_A_WITH_CORE_ALIGNMENT REFERENCES core:customer (skos:closeMatch) but
+        // never DEFINES it -- exactly the shape both real connectors (forgejo, o365)
+        // are left in once #83 deleted their hand-restated core: stubs. Without
+        // `assemble()` unioning `contreforts_declaration::CONCEPTS_TTL` in, core:customer
+        // is a dangling reference: nothing in the assembled graph asserts
+        // `core:customer a skos:Concept` or its skos:prefLabel.
+        let declarations = vec![(
+            "synth-a".to_string(),
+            SYNTH_A_WITH_CORE_ALIGNMENT.to_string(),
+        )];
+        let assembled = assemble(&declarations).unwrap_or_else(|e| {
+            panic!(
+                "SYNTH_A_WITH_CORE_ALIGNMENT must assemble (it only REFERENCES core:customer, \
+                 never defines it, so D2 does not reject it); got: {:?}",
+                e
+            )
+        });
+        let graph = read_graph(&assembled.graph_turtle)
+            .expect("assemble()'s own re-serialized graph_turtle must re-parse as Turtle");
+
+        let dangling = dangling_alignment_targets(&graph);
+        assert!(
+            dangling.is_empty(),
+            "every skos:exactMatch/closeMatch target must resolve to a subject-position \
+             definition in the assembled graph -- dangling reference(s), defined nowhere in \
+             the assembled graph: {dangling:?}"
+        );
+    }
+
     const SYNTH_B_COLLIDING: &str = r#"
         @prefix sh:           <http://www.w3.org/ns/shacl#> .
         @prefix xsd:          <http://www.w3.org/2001/XMLSchema#> .
@@ -671,15 +819,38 @@ mod tests {
     }
 
     #[test]
-    fn empty_declaration_set_assembles_to_an_empty_graph() {
-        // The disabled-connector case: zero contributions is correct and
-        // must succeed, not fail -- distinguished from the "enabled but
-        // silent" case entirely by `run`'s completeness checks, not by
-        // `assemble` itself (`assemble` has no notion of "enabled" at
-        // all -- see `run`'s own tests below).
+    fn empty_declaration_set_assembles_to_the_core_concepts_scheme_alone() {
+        // contreforts/contreforts-config-api#35: renamed and re-asserted, deliberately
+        // redefining the behaviour this test pins. Before #35 this test asserted
+        // `triple_count == 0` -- but that was pinning the very gap #35 reports, not a
+        // real requirement: an empty declaration set is still the disabled-connector
+        // case (zero CONTRIBUTIONS is correct and must succeed, unchanged -- see
+        // `run`'s own tests below for how "enabled but silent" is distinguished), but
+        // core's own vocabulary is core's, not a function of which connectors happen to
+        // be enabled. Making its presence conditional on connector contribution would
+        // reintroduce exactly the "whichever connector happened to define it" accident
+        // contreforts/contreforts-workspace#83 removed. `assemble()` must therefore
+        // union `contreforts_declaration::CONCEPTS_TTL` unconditionally, so even a
+        // fully-disabled build's product graph is core's 15-concept scheme, not a
+        // byte-empty graph.
+        let concepts_only = read_graph(contreforts_declaration::CONCEPTS_TTL)
+            .expect("contreforts_declaration::CONCEPTS_TTL must parse as Turtle");
         let assembled = assemble(&[]).expect("an empty declaration set must assemble cleanly");
-        assert_eq!(assembled.triple_count, 0);
+        assert_eq!(
+            assembled.triple_count,
+            concepts_only.len(),
+            "with zero contributing connectors, the assembled graph must be exactly core's \
+             own concept scheme ({} triple(s)), not empty; got {}",
+            concepts_only.len(),
+            assembled.triple_count
+        );
         assert!(assembled.contributors.is_empty());
+        assert!(
+            assembled.graph_turtle.contains("CoreConcepts"),
+            "the assembled graph must contain core's own scheme even with no connectors \
+             contributing anything; got:\n{}",
+            assembled.graph_turtle
+        );
     }
 
     #[test]
@@ -717,15 +888,36 @@ mod tests {
     }
 
     #[test]
-    fn disabled_connector_contributing_nothing_succeeds() {
+    fn disabled_connector_contributing_nothing_still_unions_core_concepts() {
+        // contreforts/contreforts-config-api#35: renamed and re-asserted alongside
+        // `empty_declaration_set_assembles_to_the_core_concepts_scheme_alone` above --
+        // same redefinition, exercised through `run()`'s completeness-check wrapper
+        // instead of `assemble()` directly. A disabled connector contributing nothing
+        // is still correct and must still succeed (unchanged); the disabled connector's
+        // absence must not also make core's own vocabulary vanish from the graph.
+        let concepts_only = read_graph(contreforts_declaration::CONCEPTS_TTL)
+            .expect("contreforts_declaration::CONCEPTS_TTL must parse as Turtle");
         let inputs = vec![FeatureInput {
             crate_name: "contreforts-connector-forgejo".to_string(),
             enabled: false,
             declaration_turtle: None,
         }];
         let assembled = run(&inputs).expect("a disabled connector must not fail the build");
-        assert_eq!(assembled.triple_count, 0);
+        assert_eq!(
+            assembled.triple_count,
+            concepts_only.len(),
+            "a disabled connector contributes nothing, but the assembled graph must still be \
+             core's own concept scheme ({} triple(s)), not empty; got {}",
+            concepts_only.len(),
+            assembled.triple_count
+        );
         assert!(assembled.contributors.is_empty());
+        assert!(
+            assembled.graph_turtle.contains("CoreConcepts"),
+            "the assembled graph must contain core's own scheme even with the only wired \
+             connector disabled; got:\n{}",
+            assembled.graph_turtle
+        );
     }
 
     #[test]
