@@ -39,6 +39,30 @@ impl ApiError {
             // `ConfigGraph` reports "company not found — add it first" as
             // `InvalidIri`; that is a client mistake, not a server fault.
             Self::Graph(ConfigGraphError::InvalidIri(_)) => StatusCode::BAD_REQUEST,
+            // contreforts-workspace#58 D8 part 2c (comment 8127, "carried forward rather than
+            // fixed"): D5/D6's four guard rejections, renamed off `InvalidIri` into named
+            // variants in the same sweep that added this arm -- same status as before the
+            // rename, matched one layer deeper so the rename didn't silently turn these live
+            // 400s into 500s the moment `Self::Graph(_)`'s catch-all caught them instead.
+            // `tests/guard_rejection_status.rs` drives all four through the real HTTP route.
+            Self::Graph(
+                ConfigGraphError::KbInstanceUnregistered { .. }
+                | ConfigGraphError::KgInstanceAmbiguous { .. }
+                | ConfigGraphError::KbGraphPrefixViolation { .. }
+                | ConfigGraphError::KbGraphReferencedElsewhere { .. },
+            ) => StatusCode::BAD_REQUEST,
+            // Discovery's own three variants, renamed alongside the guard rejections above per
+            // a2's ruling on contreforts-workspace#58 comment 8127 item 1: leaving these named
+            // `InvalidIri` "because no route reaches them yet" is exactly the justification that
+            // made the original reuse look safe in D5 -- closed in the same sweep even though no
+            // route reaches `ConfigGraph::discover_kg_instance` today, matching the same
+            // "a status arm exists before any route reaches it" precedent this file already sets
+            // below for the `KgInstance*Conflict` trio and `ReservedGraphWrite`.
+            Self::Graph(
+                ConfigGraphError::KgInstanceDiscoveryUnregistered { .. }
+                | ConfigGraphError::KgInstanceDiscoveryNoneRegistered
+                | ConfigGraphError::KgInstanceDiscoveryAmbiguous { .. },
+            ) => StatusCode::BAD_REQUEST,
             // Unparseable SPARQL is the caller's typo, on both the query and the update route --
             // contreforts-workspace#58 D8 part 2b: the ported engine only *propagates* a SPARQL
             // parse failure (never raises it as a domain outcome), so it now arrives wrapped as
@@ -50,6 +74,15 @@ impl ApiError {
             Self::Graph(ConfigGraphError::Store(ConfigStoreError::SparqlSyntax(_))) => {
                 StatusCode::BAD_REQUEST
             }
+            // D8 part 2c item 2 (comment 8127): a write refused for targeting the reserved
+            // product graph is a client error, not a server fault. Unreached over HTTP today --
+            // the raw SPARQL route (D7) already constructs `ApiError::BadRequest` directly for
+            // this case and never routes through this arm -- pinned defensively anyway, the same
+            // "nothing calls it yet" trap this file's own history (the `SparqlSyntax` arm above)
+            // already paid for once.
+            Self::Graph(ConfigGraphError::Store(ConfigStoreError::ReservedGraphWrite {
+                ..
+            })) => StatusCode::BAD_REQUEST,
             // contreforts-config-api#13: a connector write that violates its declared SHACL
             // shape is the client's fault -- the payload was malformed -- not a server fault.
             // Before this arm existed, `ConnectorValidation` fell through to the catch-all
@@ -57,6 +90,17 @@ impl ApiError {
             // names the violating field(s) (`ConnectorViolation`'s `Display`), so the client
             // gets a precise, actionable 4xx instead.
             Self::Graph(ConfigGraphError::ConnectorValidation(_)) => StatusCode::BAD_REQUEST,
+            // D8 part 2c item 2 (comment 8127): a KG-instance uniqueness conflict
+            // (label/prefix/datadir) is a client error -- 409, not the catch-all 500. No HTTP
+            // route reaches `ConfigGraph::set_kg_instance` today; a2's ruling on the same
+            // comment treats wiring one as out of scope for an error-semantics sweep, so
+            // `tests/kg_instance_conflict_status.rs` drives `ApiError::into_response()` directly
+            // rather than through the router.
+            Self::Graph(
+                ConfigGraphError::KgInstanceLabelConflict { .. }
+                | ConfigGraphError::KgInstancePrefixConflict { .. }
+                | ConfigGraphError::KgInstanceDatadirConflict { .. },
+            ) => StatusCode::CONFLICT,
             Self::Graph(_) | Self::SparqlUpdate(_) | Self::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
