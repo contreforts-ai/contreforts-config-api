@@ -8,7 +8,8 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{ConfigGraph, ConnectorDeclarations, KnowledgeBaseConfig};
+use contreforts_config::{ConfigGraph, KnowledgeBaseConfig};
+use contreforts_declaration::ConnectorDeclarations;
 
 // contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
 // `none()`. KnowledgeBase CRUD and `list_agents` (used here only to find agents that still

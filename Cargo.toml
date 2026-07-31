@@ -33,19 +33,25 @@ oxigraph = { workspace = true }
 spargebra = "0.4.6"
 
 contreforts-core = { workspace = true }
-contreforts-kg = { workspace = true }
-# contreforts-workspace#58 D7: the guard needs `contreforts_config::PRODUCT_GRAPH` (the reserved
-# graph's IRI) and `ConfigGraph::list_kg_instances()` (the registered KG instances whose
-# `iri_prefix` also must not be written through this route). Reached directly rather than
-# through `contreforts-kg`'s `config_graph` re-export shim (ruling on contreforts-workspace#58):
-# that shim is deleted by D8, so adding new forwarding surface to it now is work D8 would have to
-# undo. `contreforts-config` is already a `[workspace.dependencies]` entry.
+# contreforts-workspace#58 D8 part 2b: this crate now reaches configuration exclusively through
+# `contreforts-config` -- its own `ConfigStore`, `ConfigGraph`, `ConfigGraphError` and every
+# plain config-graph type (`CompanyConfig`, `ConnectorConfig`, ...). `contreforts-kg`'s
+# `config_graph` re-export shim this used to go through is deleted by this same phase (comment
+# 7791: "if it outlives D8, that is a defect, not a design"), and re-verified (comment 8020) to
+# need no second, KG-data-scoped handle: this crate has no `QueryEngine`/`Indexer`/`Reconciler`/
+# `SyncOrchestrator` anywhere in `src/`, so there is no longer any reason for a
+# `contreforts-kg` dependency here at all.
 contreforts-config = { workspace = true }
 # contreforts-config-api#27: the product-graph route (routes/product_graph.rs) walks
 # contreforts_product::PRODUCT_GRAPH_TTL kind-by-kind via contreforts_declaration::declarations()
 # -- this crate needs the typed Declaration/PropertyShape/DeclarationVariant model directly, not
 # just contreforts-product's ContributorInfo summary. Same path shape contreforts-connector-gitlab's
 # own Cargo.toml already uses for the identical dependency.
+#
+# contreforts-workspace#58 D8 part 2b: also now the source of `ConnectorDeclarations`/
+# `ConnectorValidator` throughout this crate, reached directly rather than through
+# `contreforts-kg`'s re-export of the same types, now that this crate no longer depends on
+# `contreforts-kg` for anything else either.
 contreforts-declaration = { path = "../contreforts-core/declaration" }
 # contreforts-config-api#13: this crate is the composition root -- it obtains the product
 # graph and builds the one server-side ConnectorValidator (src/validator.rs) that
@@ -76,9 +82,9 @@ path = "src/main.rs"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
-# contreforts-workspace#58 D8 part 2b: tests/common/mod.rs's harness() and
-# tests/startup_migration.rs both need a real filesystem path for
+# contreforts-workspace#58 D8 part 2b: tests/common/mod.rs's harness(), tests/startup_migration.rs,
+# and src/worker.rs's own unit test all need a real filesystem path for
 # contreforts_config::ConfigStore::open (no in-memory variant exists on that type, unlike
-# contreforts-kg's GraphStore::in_memory used before this rewiring) -- same plain-version pin
-# contreforts-config's and contreforts-kg's own manifests already use for this identical need.
+# contreforts_kg::GraphStore::in_memory used before this rewiring) -- same plain-version pin
+# contreforts-config's own manifest already uses for this identical need.
 tempfile = "3"

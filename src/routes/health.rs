@@ -1,7 +1,8 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde_json::json;
 
-use contreforts_kg::{ConfigGraph, ConnectorDeclarations};
+use contreforts_config::ConfigGraph;
+use contreforts_declaration::ConnectorDeclarations;
 
 use crate::state::AppState;
 

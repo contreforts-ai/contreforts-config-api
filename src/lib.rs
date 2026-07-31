@@ -1,10 +1,11 @@
 //! HTTP API over the contreforts **configuration graph**.
 //!
-//! `contreforts-kg` stores companies, connectors, vector stores, knowledge
-//! bases, agents and SPARQL templates in the `cfdata:graph/config` named graph.
-//! This crate puts a REST surface on that — the read/write plumbing (a write
-//! actor, a throttled read path, an event bus) plus the routes — so a product
-//! doesn't reimplement it to let operators edit configuration.
+//! `contreforts-config` stores companies, connectors, vector stores, knowledge bases, agents
+//! and SPARQL templates in the `cfdata:graph/config` named graph, in its own Oxigraph store --
+//! independent of `contreforts-kg`'s knowledge-graph store (contreforts-workspace#58 D8 part
+//! 2b). This crate puts a REST surface on that — the read/write plumbing (a write actor, a
+//! throttled read path, an event bus) plus the routes — so a product doesn't reimplement it to
+//! let operators edit configuration.
 //!
 //! It is deliberately *only* configuration. Nothing here syncs, reconciles,
 //! embeds or retrieves; there are no connector-crate dependencies, so the
@@ -16,15 +17,15 @@
 //! use std::sync::Arc;
 //! use contreforts_config_api::{AppState, ConfigService, build_connector_validator, build_router, spawn_writer};
 //! use contreforts_config_api::service::DEFAULT_READ_CONCURRENCY;
-//! use contreforts_kg::GraphStore;
+//! use contreforts_config::ConfigStore;
 //!
 //! # async fn wire() -> anyhow::Result<()> {
-//! let store = Arc::new(GraphStore::open("./graph_store")?);
+//! let store = ConfigStore::open("./config_store")?;
 //! let (event_tx, _rx) = tokio::sync::broadcast::channel(256);
 //! // contreforts-config-api#13: built once, from the compiled-in product graph, and held for
 //! // the process's lifetime -- handed to both the write actor and every read, never rebuilt.
 //! let validator = Arc::new(build_connector_validator()?);
-//! let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 128, Arc::clone(&validator));
+//! let command_tx = spawn_writer(store.clone(), event_tx.clone(), 128, Arc::clone(&validator));
 //! let service = Arc::new(ConfigService::new(
 //!     store,
 //!     command_tx,

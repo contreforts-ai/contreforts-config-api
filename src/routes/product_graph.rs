@@ -150,7 +150,7 @@ fn local_name(iri: &str) -> String {
 /// `".../ontologies/forgejo#ForgejoConnector"` -> `"forgejo"`) -- D2 requires every real
 /// declaration.ttl to mint its terms in its own connector's namespace this way, so this is a
 /// real derivation from the declared IRI, not a hand-maintained kind table. It lines up with
-/// the `kind` string `contreforts_product::ContributorInfo` and `contreforts_kg`'s own
+/// the `kind` string `contreforts_product::ContributorInfo` and `contreforts_config`'s own
 /// `connector_type()` already use for the same seven connectors.
 fn kind_of_target_class(target_class: &str) -> Option<String> {
     // `split_once`, not `split('#').next()`: the latter returns `Some` even when `target_class`

@@ -12,20 +12,27 @@
 //! declaration changes underneath it. `contreforts-product` is the one place in the
 //! tree that depends on both the connector crate (to assemble
 //! [`contreforts_product::PRODUCT_GRAPH_TTL`] from its real, on-disk
-//! `declaration.ttl`) *and*, here, `contreforts-kg` (as a dev-dependency only --
+//! `declaration.ttl`) *and*, here, `contreforts-config` (as a dev-dependency only --
 //! this crate's runtime job is assembly and registration, not validation) -- so it
 //! is the only place this loop can be closed with no copy in the middle.
 //!
 //! Gated on the `forgejo` feature: without it, [`contreforts_product::PRODUCT_GRAPH_TTL`]
 //! is empty (correctly -- see `src/lib.rs`'s own test), and there is no declaration
 //! in it for this test to check anything real against.
+//!
+//! contreforts-workspace#58 D8 part 2b: rewired off `contreforts_kg::ConfigGraph`/`GraphStore`
+//! (via the now-deleted `config_graph` re-export shim) onto `contreforts_config::ConfigGraph`/
+//! `ConfigStore` directly -- `ConnectorValidator`/`ConnectorDeclarations` were always sourced
+//! from `contreforts-declaration` underneath, already a plain (non-dev) dependency of this
+//! crate. `ConfigStore::open` has no in-memory variant, so `company`/both tests now take a
+//! tempdir-backed store.
 
 #![cfg(feature = "forgejo")]
 
-use contreforts_kg::{
-    CompanyConfig, ConfigGraph, ConnectorDeclarations, ConnectorValidator, ForgejoConnectorConfig,
-    GraphStore, all_connector_kinds,
+use contreforts_config::{
+    CompanyConfig, ConfigGraph, ConfigStore, ForgejoConnectorConfig, all_connector_kinds,
 };
+use contreforts_declaration::{ConnectorDeclarations, ConnectorValidator};
 
 fn validator() -> ConnectorValidator {
     // The real, build-time-assembled product graph -- not an excerpt, not a fixture,
@@ -42,7 +49,7 @@ fn validator() -> ConnectorValidator {
     )
 }
 
-fn company(store: &GraphStore) {
+fn company(store: &ConfigStore) {
     // contreforts-kg#24 / contreforts-config-api#15: `add_company` queries hardcoded `core:`
     // predicates only, same as `routes/companies.rs` -- no connector's declared namespace
     // applies here.
@@ -57,7 +64,8 @@ fn company(store: &GraphStore) {
 #[test]
 fn valid_forgejo_config_write_is_accepted_against_the_real_product_graph() {
     let validator = validator();
-    let store = GraphStore::in_memory().expect("in-memory store");
+    let _dir = tempfile::tempdir().expect("tempdir for config store");
+    let store = ConfigStore::open(_dir.path()).expect("config store opens");
     company(&store);
     // Real declarations from the same validator: this test exists to prove namespace
     // resolution and SHACL validation agree against the real product graph, so `none()` here
@@ -84,7 +92,8 @@ fn valid_forgejo_config_write_is_accepted_against_the_real_product_graph() {
 #[test]
 fn violating_forgejo_config_write_is_rejected_naming_the_field() {
     let validator = validator();
-    let store = GraphStore::in_memory().expect("in-memory store");
+    let _dir = tempfile::tempdir().expect("tempdir for config store");
+    let store = ConfigStore::open(_dir.path()).expect("config store opens");
     company(&store);
     // Real declarations from the same validator: this test exists to prove namespace
     // resolution and SHACL validation agree against the real product graph, so `none()` here

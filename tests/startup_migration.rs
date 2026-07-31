@@ -60,8 +60,6 @@ static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[tokio::test]
 async fn startup_aborts_before_binding_when_the_config_store_cannot_be_opened() {
-    let _guard = ENV_LOCK.lock().unwrap();
-
     // A regular FILE where CONFIG_STORE_PATH must be a directory -- Store::open (and so
     // ConfigStore::open) fails on this shape with a named ConfigStoreError::Open, the same
     // failure mode migrate_config_graph_if_needed's own `open_store` helper uses internally.
@@ -77,8 +75,16 @@ async fn startup_aborts_before_binding_when_the_config_store_cannot_be_opened() 
     // isolates the failure to the config store specifically, not to "any path is bad."
     let combined_dir = tempfile::tempdir().expect("tempdir for the combined store");
 
-    // SAFETY: serialized via ENV_LOCK above.
-    unsafe { std::env::set_var("CONFIG_STORE_PATH", &unusable_config_path) };
+    // The guard only needs to cover the env-var mutation itself, not the `.await` below --
+    // `clippy::await_holding_lock` (a2's own fix, not part of a1's original file: `run_fut`'s
+    // `tokio::select!` awaits while a plain `std::sync::Mutex` guard was still in scope, which
+    // is a deadlock risk on a multi-threaded runtime, not just a lint). Dropped explicitly
+    // before `run` is even constructed, rather than left to a scope that would span the await.
+    {
+        let _guard = ENV_LOCK.lock().unwrap();
+        // SAFETY: serialized via ENV_LOCK above.
+        unsafe { std::env::set_var("CONFIG_STORE_PATH", &unusable_config_path) };
+    }
 
     let (ready_tx, ready_rx) = oneshot::channel();
     let config = ApiServerConfig {

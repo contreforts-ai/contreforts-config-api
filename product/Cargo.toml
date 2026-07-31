@@ -106,11 +106,21 @@ oxigraph = "0.5"
 [dev-dependencies]
 # contreforts/contreforts-config-api#6's end-to-end test (tests/end_to_end.rs):
 # takes the real PRODUCT_GRAPH_TTL this crate assembles, builds a
-# contreforts_kg::ConnectorValidator from it, and exercises a real ConfigGraph
-# write through it -- no hand-copied Turtle anywhere in the chain (see that
-# file's own doc comment for the reasoning). Dev-only: this crate's runtime
-# job is assembly and registration, not validation, and contreforts-kg is
-# never needed by a consumer of the library target -- only by this one test.
+# contreforts_declaration::ConnectorValidator from it, and exercises a real
+# contreforts_config::ConfigGraph write through it -- no hand-copied Turtle anywhere in the
+# chain (see that file's own doc comment for the reasoning). contreforts-workspace#58 D8 part
+# 2b: rewired off contreforts-kg's now-deleted config_graph re-export shim onto
+# contreforts-config directly (ConnectorValidator/ConnectorDeclarations already come from
+# contreforts-declaration, already a plain [dependencies] entry above).
+contreforts-config = { path = "../../contreforts-config" }
+# ConfigStore::open has no in-memory variant (unlike contreforts_kg::GraphStore::in_memory this
+# replaces) -- same plain-version pin contreforts-config's own manifest already uses.
+tempfile = "3"
+# contreforts/contreforts-kg#30's remaining item (contreforts-workspace#61): the real
+# end-to-end acceptance test for the orchestrator-wiring seam, `tests/orchestrator_entity_
+# sync.rs`, still drives contreforts_kg::SyncOrchestrator directly -- unaffected by the
+# config_graph shim's deletion (SyncOrchestrator lives in orchestrator.rs, not config_graph.rs).
+# Dev-only: this crate's runtime job is assembly and registration, not orchestration.
 contreforts-kg = { path = "../../contreforts-kg" }
 # contreforts/contreforts-kg#30's remaining item (contreforts-workspace#61): the real
 # end-to-end acceptance test for the orchestrator-wiring seam, `tests/orchestrator_entity_
