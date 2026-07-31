@@ -12,7 +12,8 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{AgentConfig, ConfigGraph, ConnectorDeclarations};
+use contreforts_config::{AgentConfig, ConfigGraph};
+use contreforts_declaration::ConnectorDeclarations;
 
 // contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
 // `none()`. Agent-definition CRUD queries hardcoded `core:` predicates only -- it never calls

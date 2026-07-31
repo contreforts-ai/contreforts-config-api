@@ -1,7 +1,7 @@
 //! Generic connector CRUD.
 //!
 //! One set of endpoints covers every connector type, because the body *is*
-//! [`contreforts_kg::ConnectorConfig`] — an enum tagged by `type`. Multi-instance
+//! [`contreforts_config::ConnectorConfig`] — an enum tagged by `type`. Multi-instance
 //! connectors (everything except `erpnext` and `pennylane`) carry a `label`;
 //! single-instance ones ignore it.
 //!
@@ -17,7 +17,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use contreforts_kg::ConnectorConfig;
+use contreforts_config::ConnectorConfig;
 
 use crate::dto::SetConnectorRequest;
 use crate::error::ApiError;

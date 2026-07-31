@@ -11,9 +11,10 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{
-    ConfigGraph, ConnectorConfig, ConnectorDeclarations, MatrixConnectorConfig, SmtpConnectorConfig,
+use contreforts_config::{
+    ConfigGraph, ConnectorConfig, MatrixConnectorConfig, SmtpConnectorConfig,
 };
+use contreforts_declaration::ConnectorDeclarations;
 
 use crate::error::ApiError;
 use crate::routes::companies::load_company;

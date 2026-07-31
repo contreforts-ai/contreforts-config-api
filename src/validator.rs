@@ -10,7 +10,7 @@
 //! write. contreforts-workspace#21 measured ~16µs per validation with shapes cached, a full
 //! reparse if not; rebuilding per write would throw that saving away.
 
-use contreforts_kg::ConnectorValidator;
+use contreforts_declaration::ConnectorValidator;
 
 /// Build the connector-write validator from `contreforts-product`'s compiled-in product graph.
 ///
@@ -41,7 +41,7 @@ pub fn build_connector_validator() -> anyhow::Result<ConnectorValidator> {
 /// and no features (a `Cargo.toml` edit gone wrong), this turns that into a startup failure
 /// instead of a silently inert validator.
 fn build_connector_validator_from(shapes_ttl: &str) -> anyhow::Result<ConnectorValidator> {
-    let all_kinds = contreforts_kg::all_connector_kinds();
+    let all_kinds = contreforts_config::all_connector_kinds();
     let validator = ConnectorValidator::new(shapes_ttl, &all_kinds)
         .map_err(|e| anyhow::anyhow!("product graph shapes graph is invalid: {e}"))?;
 
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn real_product_graph_builds_and_declares_at_least_one_kind() {
         let validator = build_connector_validator().expect("real product graph validates");
-        let all_kinds = contreforts_kg::all_connector_kinds();
+        let all_kinds = contreforts_config::all_connector_kinds();
         assert!(
             validator.unvalidated_kinds().len() < all_kinds.len(),
             "expected at least one declared connector kind (forgejo); got all {} undeclared",

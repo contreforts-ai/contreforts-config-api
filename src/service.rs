@@ -11,11 +11,11 @@ use oxigraph::sparql::{QueryResults, QuerySolution, SparqlEvaluator};
 use tokio::sync::{Semaphore, broadcast, mpsc, oneshot};
 use tokio::task;
 
-use contreforts_kg::config_graph::SparqlTemplateConfig;
-use contreforts_kg::{
-    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, ConnectorValidator, GraphError,
-    GraphStore, KnowledgeBaseConfig,
+use contreforts_config::{
+    AgentConfig, CompanyConfig, ConfigGraph, ConfigStore, ConfigStoreError, ConnectorConfig,
+    KnowledgeBaseConfig, SparqlTemplateConfig,
 };
+use contreforts_declaration::ConnectorValidator;
 
 use crate::error::ApiError;
 use crate::events::ConfigEvent;
@@ -25,7 +25,11 @@ use crate::worker::WriteCommand;
 pub const DEFAULT_READ_CONCURRENCY: usize = 8;
 
 pub struct ConfigService {
-    store: Arc<GraphStore>,
+    /// contreforts-workspace#58 D8 part 2b: no longer `Arc<GraphStore>` -- `ConfigStore` already
+    /// wraps an `Arc<Store>` internally and is documented as cheap to clone (see its own doc
+    /// comment in `contreforts-config/src/lib.rs`), so there is nothing for a second `Arc` layer
+    /// to buy here.
+    store: ConfigStore,
     command_tx: mpsc::Sender<WriteCommand>,
     read_semaphore: Arc<Semaphore>,
     event_tx: broadcast::Sender<ConfigEvent>,
@@ -47,7 +51,7 @@ pub struct ConfigService {
 
 impl ConfigService {
     pub fn new(
-        store: Arc<GraphStore>,
+        store: ConfigStore,
         command_tx: mpsc::Sender<WriteCommand>,
         event_tx: broadcast::Sender<ConfigEvent>,
         read_concurrency: usize,
@@ -62,8 +66,8 @@ impl ConfigService {
         }
     }
 
-    pub fn store(&self) -> Arc<GraphStore> {
-        Arc::clone(&self.store)
+    pub fn store(&self) -> ConfigStore {
+        self.store.clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ConfigEvent> {
@@ -80,7 +84,7 @@ impl ConfigService {
     pub async fn read<R, F>(&self, f: F) -> Result<R, ApiError>
     where
         R: Send + 'static,
-        F: FnOnce(&GraphStore) -> contreforts_kg::Result<R> + Send + 'static,
+        F: FnOnce(&ConfigStore) -> contreforts_config::error::Result<R> + Send + 'static,
     {
         let permit = self
             .read_semaphore
@@ -88,7 +92,7 @@ impl ConfigService {
             .acquire_owned()
             .await
             .map_err(|_| ApiError::Internal("read semaphore closed".into()))?;
-        let store = Arc::clone(&self.store);
+        let store = self.store.clone();
         let result = task::spawn_blocking(move || {
             let _hold = permit;
             f(&store)
@@ -105,7 +109,7 @@ impl ConfigService {
     pub async fn read_config<R, F>(&self, f: F) -> Result<R, ApiError>
     where
         R: Send + 'static,
-        F: FnOnce(&ConfigGraph<'_>) -> contreforts_kg::Result<R> + Send + 'static,
+        F: FnOnce(&ConfigGraph<'_>) -> contreforts_config::error::Result<R> + Send + 'static,
     {
         let validator = Arc::clone(&self.validator);
         self.read(move |store| {
@@ -127,13 +131,18 @@ impl ConfigService {
         sparql: String,
     ) -> Result<Vec<Vec<(String, String)>>, ApiError> {
         self.read(move |store| {
-            let prepared = SparqlEvaluator::new().parse_query(&sparql)?;
-            let results = prepared.on_store(store.inner()).execute()?;
+            let prepared = SparqlEvaluator::new()
+                .parse_query(&sparql)
+                .map_err(ConfigStoreError::from)?;
+            let results = prepared
+                .on_store(store.inner())
+                .execute()
+                .map_err(ConfigStoreError::from)?;
             let rows = match results {
                 QueryResults::Solutions(solutions) => {
                     let mut out: Vec<Vec<(String, String)>> = Vec::new();
                     for solution in solutions {
-                        let solution: QuerySolution = solution?;
+                        let solution: QuerySolution = solution.map_err(ConfigStoreError::from)?;
                         let mut row = Vec::new();
                         for (var, term) in solution.iter() {
                             // Literals lose their quoting/datatype suffix so the
@@ -152,7 +161,7 @@ impl ConfigService {
                 QueryResults::Graph(triples) => {
                     let mut out = Vec::new();
                     for t in triples {
-                        let t = t?;
+                        let t = t.map_err(ConfigStoreError::from)?;
                         out.push(vec![
                             ("subject".into(), t.subject.to_string()),
                             ("predicate".into(), t.predicate.to_string()),
@@ -177,7 +186,7 @@ impl ConfigService {
 
     async fn dispatch<T, B>(&self, build: B) -> Result<T, ApiError>
     where
-        B: FnOnce(oneshot::Sender<contreforts_kg::Result<T>>) -> WriteCommand,
+        B: FnOnce(oneshot::Sender<contreforts_config::error::Result<T>>) -> WriteCommand,
     {
         let (tx, rx) = oneshot::channel();
         self.command_tx
@@ -336,10 +345,13 @@ impl ConfigService {
 
     /// Run a raw `SPARQL UPDATE`.
     ///
-    /// An update that parses but fails during execution surfaces from
-    /// `oxigraph` as `GraphError::Adapter`; it is remapped here so it doesn't
-    /// read as an unrelated connector fault. Syntax errors keep their variant —
-    /// [`ApiError`] already renders those as 400.
+    /// An update that parses but fails during execution is built by [`crate::worker::handle`]
+    /// directly as [`ApiError::SparqlUpdate`] (its own `WriteCommand::SparqlUpdate` doc comment
+    /// explains why: `oxigraph`'s update-execution error has no `ConfigGraphError` home to
+    /// carry it through) so it doesn't read as an unrelated connector fault. Syntax errors keep
+    /// their variant — [`ApiError`] already renders those as 400. Nothing left to remap here:
+    /// the channel this dispatches over already carries `Result<(), ApiError>`, unlike every
+    /// other write command's `Result<(), ConfigGraphError>`.
     pub async fn sparql_update(&self, sparql: String) -> Result<(), ApiError> {
         let (tx, rx) = oneshot::channel();
         self.command_tx
@@ -351,9 +363,5 @@ impl ConfigService {
             .map_err(|_| ApiError::Internal("write actor unavailable".into()))?;
         rx.await
             .map_err(|_| ApiError::Internal("write actor dropped response".into()))?
-            .map_err(|e: GraphError| match e {
-                GraphError::Adapter(msg) => ApiError::SparqlUpdate(msg),
-                other => ApiError::Graph(other),
-            })
     }
 }

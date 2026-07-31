@@ -17,7 +17,7 @@ pub enum ConfigEvent {
         slug: String,
     },
     /// A connector was created or overwritten. `connector` is the value of
-    /// [`contreforts_kg::ConnectorConfig::connector_type`].
+    /// [`contreforts_config::ConnectorConfig::connector_type`].
     ConnectorUpdated {
         slug: String,
         connector: String,

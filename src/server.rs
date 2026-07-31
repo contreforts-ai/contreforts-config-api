@@ -10,8 +10,8 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tracing::info;
 
+use contreforts_config::{ConfigStore, ConfigStoreConfig, migrate_config_graph_if_needed};
 use contreforts_core::GraphConfig;
-use contreforts_kg::GraphStore;
 
 use crate::service::DEFAULT_READ_CONCURRENCY;
 use crate::validator::build_connector_validator;
@@ -24,6 +24,10 @@ const EVENT_BUFFER: usize = 256;
 #[derive(Debug)]
 pub struct ApiServerConfig {
     pub bind: SocketAddr,
+    /// The **combined** store's path (`GRAPH_STORE_PATH`) -- contreforts-workspace#58 D8 part
+    /// 2b: this crate no longer opens this path as its own store. It is read only as
+    /// [`contreforts_config::migrate_config_graph_if_needed`]'s migration source; the crate's
+    /// real store is `CONFIG_STORE_PATH`, resolved separately inside [`run`].
     pub graph_store_path: String,
     /// Comma-separated CORS origins, mirrored into `WEBUI_ORIGIN`.
     pub webui_origins: Option<String>,
@@ -37,6 +41,10 @@ impl ApiServerConfig {
     /// Read the configuration from the environment:
     /// `CONFIG_API_BIND` (default `127.0.0.1:8581`), `GRAPH_STORE_PATH`,
     /// `WEBUI_ORIGIN`, `CONFIG_API_READ_CONCURRENCY`.
+    ///
+    /// `CONFIG_STORE_PATH` is deliberately not read here: [`run`] resolves it itself, via
+    /// `contreforts_config::ConfigStoreConfig::from_env()`, the same way it already resolves
+    /// `GRAPH_STORE_PATH` above -- see [`run`]'s own doc comment.
     pub fn from_env() -> Result<Self> {
         let bind: SocketAddr = std::env::var("CONFIG_API_BIND")
             .unwrap_or_else(|_| "127.0.0.1:8581".into())
@@ -55,7 +63,19 @@ impl ApiServerConfig {
     }
 }
 
-/// Open the store, start the write actor, and serve until shutdown.
+/// Open the config store, run the one-time config-graph migration and the reserved-graph
+/// reload, start the write actor, and serve until shutdown.
+///
+/// contreforts-workspace#58 D8 part 2b (comment 8067's startup contract, restated exactly):
+/// this crate now holds one handle, on `contreforts_config::ConfigStore` -- not
+/// `contreforts_kg::GraphStore` -- resolved from `CONFIG_STORE_PATH` via
+/// `ConfigStoreConfig::from_env()`, mirroring how `config.graph_store_path` is already resolved
+/// from `GRAPH_STORE_PATH` in [`ApiServerConfig::from_env`]. `config.graph_store_path` is no
+/// longer opened as this crate's own store at all -- it is read only as the *combined* store's
+/// path, the migration's source, and `migrate_config_graph_if_needed` opens it itself,
+/// transiently, by path. Both the migration and the reserved-graph reload run, and are checked
+/// for `Err`, strictly before the listener binds: an unverified config store must never serve a
+/// request (part 2a's whole point).
 pub async fn run(config: ApiServerConfig) -> Result<()> {
     if let Some(origins) = &config.webui_origins {
         // SAFETY: called during process init, before other threads read env.
@@ -63,8 +83,19 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
         unsafe { std::env::set_var("WEBUI_ORIGIN", origins) };
     }
 
-    let store = Arc::new(GraphStore::open(&config.graph_store_path)?);
-    info!(path = %config.graph_store_path, "opened oxigraph store");
+    let config_store_config =
+        ConfigStoreConfig::from_env().context("resolving CONFIG_STORE_PATH")?;
+    let config_store = ConfigStore::open(&config_store_config.config_store_path)
+        .context("opening config store")?;
+    info!(path = %config_store_config.config_store_path, "opened config store");
+
+    // MUST abort startup on Err (comment 8067): an incomplete or unverifiable copy of
+    // hand-entered, non-regenerable configuration must never be served from.
+    migrate_config_graph_if_needed(&config.graph_store_path, &config_store)
+        .context("migrating the config graph out of the combined store")?;
+    config_store
+        .reload_product_graph(contreforts_product::PRODUCT_GRAPH_TTL)
+        .context("loading the reserved product graph")?;
 
     // contreforts-config-api#13: built once here, at startup, from the compiled-in product
     // graph, and held for the process's lifetime -- handed to the write actor below and to
@@ -75,7 +106,7 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
 
     let (event_tx, _initial_subscriber) = broadcast::channel(EVENT_BUFFER);
     let command_tx = spawn_writer(
-        Arc::clone(&store),
+        config_store.clone(),
         event_tx.clone(),
         COMMAND_BUFFER,
         Arc::clone(&validator),
@@ -83,7 +114,7 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
 
     let read_concurrency = config.read_concurrency.unwrap_or(DEFAULT_READ_CONCURRENCY);
     let service = Arc::new(ConfigService::new(
-        store,
+        config_store,
         command_tx,
         event_tx,
         read_concurrency,

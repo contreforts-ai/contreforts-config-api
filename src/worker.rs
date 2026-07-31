@@ -14,16 +14,17 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task;
 use tracing::{debug, error};
 
-use contreforts_kg::config_graph::SparqlTemplateConfig;
-use contreforts_kg::namespaces;
-use contreforts_kg::{
-    AgentConfig, CompanyConfig, ConfigGraph, ConnectorConfig, ConnectorValidator, GraphError,
-    GraphStore, KnowledgeBaseConfig,
+use contreforts_config::{
+    AgentConfig, CompanyConfig, ConfigGraph, ConfigGraphError, ConfigStore, ConfigStoreError,
+    ConnectorConfig, KnowledgeBaseConfig, SparqlTemplateConfig,
 };
+use contreforts_core::namespaces;
+use contreforts_declaration::ConnectorValidator;
 
+use crate::error::ApiError;
 use crate::events::ConfigEvent;
 
-type Reply<T> = oneshot::Sender<contreforts_kg::Result<T>>;
+type Reply<T> = oneshot::Sender<contreforts_config::error::Result<T>>;
 
 /// Every state-mutating operation the config API supports.
 ///
@@ -102,7 +103,16 @@ pub enum WriteCommand {
     },
     SparqlUpdate {
         sparql: String,
-        respond: Reply<()>,
+        /// Not `Reply<()>`: `oxigraph`'s update-execution failure
+        /// (`oxigraph::sparql::UpdateEvaluationError`) is a distinct type from the query-side
+        /// `QueryEvaluationError` `contreforts_config::ConfigStoreError::SparqlEvaluation`
+        /// wraps, and `ConfigGraphError` has no generic string-carrying variant to hold it
+        /// through the same channel `ConfigGraphError::Store` other write commands use. This
+        /// mirrors the pre-rewiring design exactly (the old `GraphError::Adapter(String)`
+        /// existed for this identical reason) -- `ApiError` already has a dedicated
+        /// `SparqlUpdate(String)` variant, built directly here rather than manufactured through
+        /// a borrowed `ConfigGraphError` variant that would misstate what actually failed.
+        respond: oneshot::Sender<Result<(), ApiError>>,
     },
 }
 
@@ -117,7 +127,7 @@ pub enum WriteCommand {
 /// `while let Some(cmd) = rx.recv().await` loop below: every command reuses the same
 /// [`ConnectorValidator`], never a fresh one per write.
 pub fn spawn_writer(
-    store: Arc<GraphStore>,
+    store: ConfigStore,
     event_tx: broadcast::Sender<ConfigEvent>,
     buffer: usize,
     validator: Arc<ConnectorValidator>,
@@ -125,7 +135,7 @@ pub fn spawn_writer(
     let (tx, mut rx) = mpsc::channel::<WriteCommand>(buffer.max(1));
     tokio::spawn(async move {
         while let Some(cmd) = rx.recv().await {
-            let store = Arc::clone(&store);
+            let store = store.clone();
             let event_tx = event_tx.clone();
             let validator = Arc::clone(&validator);
             // Store writes are blocking; isolate them from the async runtime.
@@ -142,9 +152,13 @@ pub fn spawn_writer(
 
 /// Send the result back to the caller and, only if it succeeded, publish the
 /// event `on_success` produced. Keeps every arm of [`handle`] to two lines.
-fn settle<T, F>(
-    respond: Reply<T>,
-    result: contreforts_kg::Result<T>,
+///
+/// Generic over the error type `E` (not fixed to `ConfigGraphError` via [`Reply`]): every arm
+/// uses `Reply<T>` (`E = ConfigGraphError`) except `WriteCommand::SparqlUpdate`, whose `respond`
+/// carries `Result<(), ApiError>` directly -- see that variant's own doc comment for why.
+fn settle<T, E, F>(
+    respond: oneshot::Sender<Result<T, E>>,
+    result: Result<T, E>,
     event_tx: &broadcast::Sender<ConfigEvent>,
     on_success: F,
 ) where
@@ -159,7 +173,7 @@ fn settle<T, F>(
 }
 
 fn handle(
-    store: &GraphStore,
+    store: &ConfigStore,
     event_tx: &broadcast::Sender<ConfigEvent>,
     cmd: WriteCommand,
     validator: &ConnectorValidator,
@@ -332,14 +346,21 @@ fn handle(
             });
         }
         WriteCommand::SparqlUpdate { sparql, respond } => {
+            // Syntax errors keep their variant (`ConfigGraphError::Store(ConfigStoreError::
+            // SparqlSyntax)`, matching the parse path every other read/write already uses) --
+            // `ApiError` already renders those as 400. An update that parses but fails during
+            // execution surfaces from `oxigraph` as `UpdateEvaluationError`, a distinct type
+            // from `QueryEvaluationError` with no `ConfigGraphError` home to carry it through --
+            // built directly as `ApiError::SparqlUpdate` instead (see `WriteCommand::SparqlUpdate`'s
+            // own doc comment).
             let res = SparqlEvaluator::new()
                 .parse_update(&sparql)
-                .map_err(GraphError::from)
+                .map_err(|e| ApiError::Graph(ConfigGraphError::Store(ConfigStoreError::from(e))))
                 .and_then(|prepared| {
                     prepared
                         .on_store(store.inner())
                         .execute()
-                        .map_err(|e| GraphError::Adapter(e.to_string()))
+                        .map_err(|e| ApiError::SparqlUpdate(e.to_string()))
                 });
             settle(respond, res, event_tx, || Some(ConfigEvent::SparqlUpdate));
         }
@@ -347,18 +368,35 @@ fn handle(
 }
 
 /// Delete one group→customer mapping subject from the config graph.
+///
+/// `contreforts_config::ConfigStore` has no `remove_subject_from_named_graph` helper
+/// (contreforts-workspace#58 D8 part 2b) -- unlike `contreforts_kg::GraphStore`, whose
+/// equivalent this mirrors exactly, `ConfigStore` intentionally exposes only the three write
+/// primitives the ported config-graph engine itself needs (`insert_quad`, `remove_quad`,
+/// `select`), so this reaches `store.inner()` (the raw Oxigraph store) directly instead.
 fn remove_group_mapping(
-    store: &GraphStore,
+    store: &ConfigStore,
     slug: &str,
     connector_type: &str,
     connector_label: &str,
     group_path: &str,
-) -> contreforts_kg::Result<()> {
+) -> contreforts_config::error::Result<()> {
     let iri = namespaces::group_mapping_iri(connector_type, slug, connector_label, group_path);
-    let subject = NamedNode::new(&iri).map_err(|e| GraphError::InvalidIri(e.to_string()))?;
+    let subject = NamedNode::new(&iri).map_err(|e| ConfigGraphError::InvalidIri(e.to_string()))?;
     let graph = NamedNode::new(namespaces::CONFIG_GRAPH)
-        .map_err(|e| GraphError::InvalidIri(e.to_string()))?;
-    store.remove_subject_from_named_graph(&subject, &graph)
+        .map_err(|e| ConfigGraphError::InvalidIri(e.to_string()))?;
+    let quads: Vec<_> = store
+        .inner()
+        .quads_for_pattern(Some((&subject).into()), None, None, Some((&graph).into()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ConfigStoreError::from)?;
+    for quad in quads {
+        store
+            .inner()
+            .remove(&quad)
+            .map_err(ConfigStoreError::from)?;
+    }
+    Ok(())
 }
 
 /// Fan a tagged [`ConnectorConfig`] out to the matching `ConfigGraph` setter.
@@ -366,7 +404,7 @@ fn set_connector(
     cfg: &ConfigGraph<'_>,
     slug: &str,
     config: &ConnectorConfig,
-) -> contreforts_kg::Result<()> {
+) -> contreforts_config::error::Result<()> {
     match config {
         ConnectorConfig::ErpNext(c) => cfg.set_erpnext_connector(slug, c),
         ConnectorConfig::Pennylane(c) => cfg.set_pennylane_connector(slug, c),
@@ -385,7 +423,7 @@ fn set_connector(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contreforts_kg::{
+    use contreforts_config::{
         CompanyConfig, ConnectorConfig, ForgejoConnectorConfig, PennylaneConnectorConfig,
     };
 
@@ -430,21 +468,20 @@ mod tests {
     /// this instance is if `handle` used the very `Arc` `spawn_writer` was given, every time.
     #[tokio::test]
     async fn validator_is_shared_across_writes_not_rebuilt_per_write() {
-        let store = Arc::new(GraphStore::in_memory().expect("in-memory store opens"));
+        // `ConfigStore::open` has no in-memory variant (contreforts-workspace#58 D8 part 2b) --
+        // unlike `contreforts_kg::GraphStore::in_memory` this replaces, it always needs a real
+        // filesystem path.
+        let dir = tempfile::tempdir().expect("tempdir for config store");
+        let store = ConfigStore::open(dir.path()).expect("config store opens");
         let (event_tx, _events) = broadcast::channel(16);
         let validator = Arc::new(
             ConnectorValidator::new(
                 ONE_KIND_DECLARED_TTL,
-                &contreforts_kg::all_connector_kinds(),
+                &contreforts_config::all_connector_kinds(),
             )
             .expect("fixture shapes are valid"),
         );
-        let command_tx = spawn_writer(
-            Arc::clone(&store),
-            event_tx.clone(),
-            8,
-            Arc::clone(&validator),
-        );
+        let command_tx = spawn_writer(store.clone(), event_tx.clone(), 8, Arc::clone(&validator));
 
         let (tx, rx) = oneshot::channel();
         command_tx

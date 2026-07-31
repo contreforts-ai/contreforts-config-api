@@ -1,6 +1,6 @@
 //! CRUD for the per-company SPARQL templates used by semantic retrieval.
 //!
-//! `contreforts-kg` has stored these since the config graph gained
+//! `contreforts-config` has stored these since the config graph gained
 //! `set_sparql_template`, but nothing exposed them over HTTP — editing a
 //! template meant a CLI call or a raw SPARQL UPDATE. They are configuration, so
 //! they belong here.
@@ -12,9 +12,9 @@ use axum::{
     routing::{get, post},
 };
 
-use contreforts_kg::ConfigGraph;
-use contreforts_kg::ConnectorDeclarations;
-use contreforts_kg::config_graph::SparqlTemplateConfig;
+use contreforts_config::ConfigGraph;
+use contreforts_config::SparqlTemplateConfig;
+use contreforts_declaration::ConnectorDeclarations;
 
 // contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
 // `none()`. SPARQL template CRUD queries hardcoded `core:` predicates only -- it never calls

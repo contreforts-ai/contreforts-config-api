@@ -8,7 +8,8 @@ use axum::{
     routing::get,
 };
 
-use contreforts_kg::{CompanyConfig, ConfigGraph, ConnectorDeclarations};
+use contreforts_config::{CompanyConfig, ConfigGraph};
+use contreforts_declaration::ConnectorDeclarations;
 
 // contreforts-kg#24 / contreforts-config-api#15: every `ConfigGraph` build in this file uses
 // `none()`. `list_companies`/`get_company` query only hardcoded `core:` predicates

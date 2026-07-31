@@ -1,4 +1,4 @@
-//! Request and response bodies that aren't already a `contreforts-kg` type.
+//! Request and response bodies that aren't already a `contreforts-config` type.
 //!
 //! Anything that *is* a config-graph type (`CompanyConfig`,
 //! `KnowledgeBaseConfig`, `VectorStoreConnectorConfig`, …) crosses the wire as
@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use contreforts_kg::ConnectorConfig;
+use contreforts_config::ConnectorConfig;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateCompanyRequest {

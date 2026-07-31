@@ -16,7 +16,8 @@ use axum::{
 };
 use serde::Deserialize;
 
-use contreforts_kg::{ConfigGraph, ConnectorDeclarations};
+use contreforts_config::ConfigGraph;
+use contreforts_declaration::ConnectorDeclarations;
 
 use crate::dto::{GroupMapping, ResolvedCustomer, SetGroupMappingRequest};
 use crate::error::ApiError;

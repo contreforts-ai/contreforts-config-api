@@ -51,7 +51,7 @@ use spargebra::algebra::GraphTarget;
 use spargebra::term::{GraphName, GraphNamePattern};
 use spargebra::{GraphUpdateOperation, Update};
 
-use contreforts_config::{ConfigGraph, ConfigStore, ConfigStoreError, KgInstanceConfig};
+use contreforts_config::{ConfigGraph, ConfigStoreError, KgInstanceConfig};
 use contreforts_declaration::ConnectorDeclarations;
 
 use crate::dto::{SparqlQueryRequest, SparqlQueryResponse, SparqlUpdateRequest};
@@ -99,22 +99,19 @@ async fn check_update_is_permitted(update: &Update, state: &AppState) -> Result<
     Ok(())
 }
 
-/// Fetch every registered KG instance through a direct `contreforts-config` dependency -- not
-/// through `contreforts-kg`'s `config_graph` re-export shim, which D8 removes (adding new
-/// forwarding surface to it now would be work D8 has to undo). Builds a
-/// `contreforts_config::ConfigStore` sharing this request's exact `Arc<Store>`
-/// (`ConfigStore::from_arc`), mirroring the same bridge the shim itself uses today -- the config
-/// graph and the knowledge graph are still one physical store until D4's physical separation
-/// lands.
+/// Fetch every registered KG instance through this crate's own `ConfigStore` handle directly.
+///
+/// contreforts-workspace#58 D8 part 2b: this crate now holds a `contreforts_config::ConfigStore`
+/// directly (no longer a `contreforts_kg::GraphStore` to bridge from), so the
+/// `ConfigStore::from_arc` bridge this helper used before rewiring is no longer needed --
+/// `ConfigService::read`'s closure already receives the real `ConfigStore` this route's writes
+/// go through, which is exactly what
+/// `list_kg_instances_sees_an_instance_registered_through_this_same_route`
+/// (`tests/sparql_update_guard.rs`) pins.
 async fn list_kg_instances(state: &AppState) -> Result<Vec<KgInstanceConfig>, ApiError> {
     state
         .service
-        .read(|store| {
-            let config_store = ConfigStore::from_arc(store.inner_arc());
-            let cfg = ConfigGraph::new(&config_store, ConnectorDeclarations::none());
-            cfg.list_kg_instances()
-                .map_err(contreforts_kg::GraphError::from)
-        })
+        .read(|store| ConfigGraph::new(store, ConnectorDeclarations::none()).list_kg_instances())
         .await
 }
 
