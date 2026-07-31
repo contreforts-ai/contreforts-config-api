@@ -78,26 +78,14 @@ async fn remove(
 ) -> Result<StatusCode, ApiError> {
     load(&state, &slug, &label).await?;
 
-    // Same reasoning as vector-store deletion: an agent whose knowledge base
-    // vanished has no way to answer anything.
-    let (company, target) = (slug.clone(), label.clone());
-    let dependents = state
-        .service
-        .read(move |store| {
-            ConfigGraph::new(store, ConnectorDeclarations::none()).list_agents(&company)
-        })
-        .await?
-        .into_iter()
-        .filter(|a| a.knowledge_base_label == target)
-        .map(|a| a.label)
-        .collect::<Vec<_>>();
-    if !dependents.is_empty() {
-        return Err(ApiError::Conflict(format!(
-            "knowledge base '{label}' is still referenced by agent(s): {}",
-            dependents.join(", ")
-        )));
-    }
-
+    // contreforts-workspace#58 D9 ("wipe is not delete"): the referential guard -- refusing a
+    // delete while a connector (any of the eleven kinds) or an agent still references this KB --
+    // now lives in `ConfigGraph::remove_knowledge_base` itself, not here. It used to be a
+    // route-level check for agents only, which is exactly the shape D5's own guard originally
+    // missed one layer down (`Agent` is not a connector kind): a KB deleted out from under a
+    // connector that still targeted it was never caught at all. `ApiError::status` maps the
+    // resulting `ConfigGraphError::KbDeleteBlockedByConnector` / `::KbDeleteBlockedByAgent` to
+    // 409, the same status this route used to construct by hand for the agent case.
     state.service.remove_knowledge_base(slug, label).await?;
     Ok(StatusCode::NO_CONTENT)
 }

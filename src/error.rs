@@ -101,6 +101,31 @@ impl ApiError {
                 | ConfigGraphError::KgInstancePrefixConflict { .. }
                 | ConfigGraphError::KgInstanceDatadirConflict { .. },
             ) => StatusCode::CONFLICT,
+            // D9 (contreforts-workspace#58; #18 Q4, "wipe is not delete"): deleting a KB or KG
+            // instance *definition* is refused with a named error, never a silent `Ok(())`, when
+            // the label given does not resolve to anything registered -- there is nothing to
+            // delete, the same client-error shape a missing resource has everywhere else in this
+            // API (`ApiError::NotFound` above).
+            Self::Graph(
+                ConfigGraphError::KnowledgeBaseUnregistered { .. }
+                | ConfigGraphError::KgInstanceUnregisteredForDelete { .. },
+            ) => StatusCode::NOT_FOUND,
+            // D9: deleting a KB or KG instance *definition* still referenced by something else --
+            // a connector or an agent still targeting the KB, or a KB still belonging to the
+            // instance -- is a 409 Conflict, matching the `KgInstance*Conflict` trio's own
+            // precedent just above: a referential conflict is the client's fault for asking to
+            // delete something still in use, not a server fault. No HTTP route reaches
+            // `ConfigGraph::remove_kg_instance` today (mirroring the same "a status arm exists
+            // before any route reaches it" precedent this file already follows for the
+            // `KgInstance*Conflict` trio and `ReservedGraphWrite`); `remove_knowledge_base`'s own
+            // route (`routes/knowledge_bases.rs`) does reach `KbDeleteBlockedByConnector`/
+            // `KbDeleteBlockedByAgent` now that the referential guard moved into `ConfigGraph`
+            // itself rather than staying a route-level check for agents only.
+            Self::Graph(
+                ConfigGraphError::KbDeleteBlockedByConnector { .. }
+                | ConfigGraphError::KbDeleteBlockedByAgent { .. }
+                | ConfigGraphError::KgInstanceDeleteBlockedByKb { .. },
+            ) => StatusCode::CONFLICT,
             Self::Graph(_) | Self::SparqlUpdate(_) | Self::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
