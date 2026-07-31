@@ -86,9 +86,14 @@ fn all_connectors() -> Result<&'static Vec<Value>, ApiError> {
     .map_err(|violations| {
         ApiError::Internal(format!(
             "compiled-in product graph failed declaration validation while building \
-                     the product-graph route -- this indicates a bug elsewhere, since \
-                     build_connector_validator() already validates the identical graph at \
-                     process startup and would have failed first: {violations}"
+                     the product-graph route -- this indicates a bug in contreforts-product's \
+                     assemble() (each connector's own declaration.ttl is already validated \
+                     individually there before being unioned in) or in \
+                     contreforts-declaration's own lints. NOTE: build_connector_validator() \
+                     does NOT already guarantee this -- it builds contreforts-kg's SHACL-only \
+                     ConnectorValidator, which never runs contreforts-declaration's D2/D15/ \
+                     entityKind lints (contreforts-core#26), so the two validators can diverge \
+                     and this can fail even when startup did not: {violations}"
         ))
     })?;
     let rendered: Vec<Value> = declarations.iter().map(connector_json).collect();
