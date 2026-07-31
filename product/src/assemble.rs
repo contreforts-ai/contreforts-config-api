@@ -241,7 +241,29 @@ pub fn assemble(declarations: &[(String, String)]) -> Result<Assembled, Vec<Asse
         return Err(errors);
     }
 
+    // contreforts/contreforts-config-api#35: core's own canonical SKOS concept scheme is
+    // unioned in unconditionally -- not just when a connector contributes something, and
+    // not just when a connector's own alignment references it. Before
+    // contreforts/contreforts-workspace#83, each connector's declaration.ttl hand-restated
+    // a core: stub, so it rode into this union by accident; #83 (correctly) deleted those
+    // stubs since core now owns that definition, but nothing replaced them here, leaving
+    // every core: alignment target (skos:exactMatch/closeMatch) a dangling reference in the
+    // assembled/persisted product graph. Core's vocabulary is core's own, not a function of
+    // which connectors happen to be enabled -- see this issue's own text, and the two
+    // `assemble.rs` tests this decision settles
+    // (`empty_declaration_set_assembles_to_the_core_concepts_scheme_alone` and
+    // `disabled_connector_contributing_nothing_still_unions_core_concepts`).
+    let concepts_graph = read_graph(contreforts_declaration::CONCEPTS_TTL).map_err(|e| {
+        vec![AssembleError(format!(
+            "contreforts_declaration::CONCEPTS_TTL failed to parse -- this is a bug in \
+             contreforts-declaration, not in any connector: {e}"
+        ))]
+    })?;
+
     let mut union = Graph::new();
+    for triple in concepts_graph.iter() {
+        union.insert(triple);
+    }
     for (_, graph) in &graphs {
         for triple in graph.iter() {
             union.insert(triple);
