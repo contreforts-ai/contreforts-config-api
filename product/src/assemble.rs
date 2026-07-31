@@ -667,8 +667,7 @@ mod tests {
         // (synthetic) contributor present, not just the empty-input edge case.
         let concepts_only = read_graph(contreforts_declaration::CONCEPTS_TTL)
             .expect("contreforts_declaration::CONCEPTS_TTL must parse as Turtle");
-        let synth_a_only =
-            read_graph(SYNTH_A).expect("SYNTH_A must parse as Turtle on its own");
+        let synth_a_only = read_graph(SYNTH_A).expect("SYNTH_A must parse as Turtle on its own");
 
         let declarations = vec![("synth-a".to_string(), SYNTH_A.to_string())];
         let assembled = assemble(&declarations)
