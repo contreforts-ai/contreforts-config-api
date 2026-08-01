@@ -253,7 +253,11 @@ fn the_seven_labels_are_pairwise_distinct() {
             );
         }
     }
-    assert_eq!(seen.len(), 7, "expected 7 distinct labels, one per connector");
+    assert_eq!(
+        seen.len(),
+        7,
+        "expected 7 distinct labels, one per connector"
+    );
 }
 
 /// The issue's own "Done when": the seven `description` values must be pairwise distinct,
