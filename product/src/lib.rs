@@ -93,6 +93,14 @@ mod assemble;
 mod registry;
 
 pub use assemble::AssembleError;
+// contreforts/contreforts-config-api#41 (phase F item W5): `build.rs`'s
+// numbered failure renderer, extracted into the shared-source module so it
+// can be tested at all -- and re-exported here so `product/tests/` can
+// assert on *the same* helper `build.rs` calls rather than on a second copy
+// of the numbering, which would assert nothing about what the build prints.
+// `mod assemble` is private; this is the same treatment `AssembleError`
+// already gets, and for the same reason.
+pub use assemble::render_numbered_failures;
 pub use registry::{BuildError, NoSuchKind, RegistryError, build, registered_kinds};
 
 /// Part 4's minimal runtime API: one connector that contributed to
@@ -140,6 +148,38 @@ pub struct ContributorInfo {
 // see build.rs and src/assemble.rs's completeness lints for why an
 // *enabled* feature contributing nothing is treated differently.
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+/// The connector kinds `contreforts_config::ConnectorConfig` supports that
+/// this product's graph does **not** declare -- so no `declaration.ttl`
+/// covers them, they contribute nothing to [`PRODUCT_GRAPH_TTL`], and the
+/// generated config form has no screen for them
+/// (contreforts/contreforts-config-api#41, phase F item W5).
+///
+/// `matrix`, `smtp` and `vector_store` have their own hand-written typed
+/// screens in the webui and are deliberately out of scope for the generated
+/// form. `visio` keeps its hand-written form as an interim bridge until it
+/// is declared (contreforts/contreforts-workspace#92) -- it is named here
+/// precisely so that bridge has something to key on.
+///
+/// In `contreforts_config::all_connector_kinds()`'s order (that is,
+/// `ALL_CONNECTOR_DESCRIPTORS`'s), so a caller rendering it in a UI or a log
+/// gets a stable list.
+///
+/// **Hand-written, on purpose.** `contreforts-config` is a
+/// `[dev-dependencies]` entry of this crate, reachable from `product/tests/`
+/// and nowhere else -- not from `build.rs`, not from here -- so this cannot
+/// be derived in source. Deriving it at build time would mean promoting
+/// that dependency and emitting the list from
+/// `assemble::render_generated_rs`, i.e. changing an artifact's content;
+/// W5's harder constraint is that it writes no artifact. What keeps a
+/// hand-written constant honest is that something recomputes it:
+/// `product/tests/undeclared_connector_kinds.rs` derives the same list from
+/// `all_connector_kinds()` minus the kinds
+/// `contreforts_declaration::form_schemas(PRODUCT_GRAPH_TTL)` returns, so
+/// the day an eighth connector lands a `declaration.ttl` this constant
+/// fails rather than quietly telling the webui to keep a bridge form for a
+/// connector that no longer needs one.
+pub const UNDECLARED_CONNECTOR_KINDS: &[&str] = &["matrix", "smtp", "vector_store", "visio"];
 
 #[cfg(test)]
 mod tests {

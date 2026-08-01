@@ -467,6 +467,49 @@ pub fn run(inputs: &[FeatureInput]) -> Result<Assembled, Vec<AssembleError>> {
     }
 }
 
+/// Renders a collected list of failures as one numbered, `panic!`-ready
+/// message (contreforts/contreforts-config-api#41, phase F item W5).
+///
+/// This numbering used to be written inline inside `build.rs`'s `fn main()`,
+/// where nothing could test it -- `build.rs` is compiled into neither the
+/// library nor any test target (see this file's doc comment for why the
+/// testable logic lives here instead). W5 adds a *second* failure path to
+/// `build.rs` (the form-schema digest), and two hand-rolled copies of the
+/// same numbering is exactly how the two drift apart, so the renderer moves
+/// here, into the source `build.rs` and `lib.rs` both compile, and
+/// `build.rs` calls it for both paths.
+///
+/// The output, exactly -- and byte-for-byte what `build.rs` printed for the
+/// assembly path before the extraction:
+///
+/// ```text
+/// contreforts-product: {what} -- {N} failure(s):
+///   1. {first}
+///   2. {second}
+/// ```
+///
+/// No trailing newline. `what` is supplied by the caller, so the assembly
+/// path and the digest path differ only in that phrase. Every failure is
+/// listed: the aggregating checks in this file, and W4's digest, both
+/// collect rather than short-circuit, and a build that reports one of three
+/// faults sends the author round the loop three times.
+///
+/// Generic over `Display` so it serves [`AssembleError`] and
+/// `contreforts_declaration::DigestError` alike without either knowing
+/// about the other.
+pub fn render_numbered_failures(what: &str, errors: &[impl fmt::Display]) -> String {
+    let rendered = errors
+        .iter()
+        .enumerate()
+        .map(|(i, e)| format!("  {}. {e}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "contreforts-product: {what} -- {} failure(s):\n{rendered}",
+        errors.len()
+    )
+}
+
 /// Renders the `$OUT_DIR/generated.rs` `build.rs` writes: the
 /// `include_str!` of the serialized product graph plus the `CONTRIBUTORS`
 /// manifest, as literal Rust source `lib.rs` `include!`s. Kept here,
