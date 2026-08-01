@@ -185,22 +185,119 @@ fn every_top_level_propertys_group_reference_resolves_to_a_descriptor_on_its_own
     }
 }
 
+/// contreforts-workspace#94, phase F item W3: this replaces
+/// `label_and_description_are_none_for_every_real_connector_today`, which W2 wrote
+/// deliberately as a `None`-pinning assertion so that W3 landing would flip it visibly (its
+/// own comment: "If this assertion already fails, W3 landed out of order and the chain is
+/// broken"). That is exactly what has now happened, on purpose -- W3 added `rdfs:label` and
+/// `sh:description` to all seven connectors' own node shapes, so the pinned expectation
+/// (`None` for every kind) is now false by design, not by regression. This is a sanctioned
+/// redefinition of that test's intent, not a weakening of it: W2's version proved the
+/// pre-W3 state; this version proves the post-W3 state, with the same rigor -- every kind
+/// checked individually, failures naming the kind, not a bare count.
 #[test]
-fn label_and_description_are_none_for_every_real_connector_today() {
-    // W3 (gated on this issue) is what fills these in on the seven real node shapes. If this
-    // assertion already fails, W3 landed out of order and the chain is broken -- see the
-    // issue's own "Done when" bullet for PR 2.
+fn every_real_connector_has_a_non_empty_label_and_description() {
     let declarations = all_seven_declarations();
+    assert_eq!(
+        declarations.len(),
+        7,
+        "expected exactly 7 declarations, one per real connector"
+    );
+
+    let mut missing_label: Vec<&str> = Vec::new();
+    let mut missing_description: Vec<&str> = Vec::new();
+
     for declaration in &declarations {
         let kind = kind_of(declaration);
-        assert_eq!(
-            declaration.label, None,
-            "{kind}'s own node shape carries no sh:name/rdfs:label today; label must be None"
-        );
-        assert_eq!(
-            declaration.description, None,
-            "{kind}'s own node shape carries no sh:description today; description must be \
-             None"
-        );
+        match declaration.label.as_deref() {
+            Some(label) if !label.is_empty() => {}
+            _ => missing_label.push(kind),
+        }
+        match declaration.description.as_deref() {
+            Some(description) if !description.is_empty() => {}
+            _ => missing_description.push(kind),
+        }
     }
+
+    assert!(
+        missing_label.is_empty(),
+        "expected every one of the 7 real connectors' own node shape to carry a non-empty \
+         rdfs:label (W3, contreforts-workspace#94); missing or empty for: {missing_label:?}"
+    );
+    assert!(
+        missing_description.is_empty(),
+        "expected every one of the 7 real connectors' own node shape to carry a non-empty \
+         sh:description (W3, contreforts-workspace#94); missing or empty for: \
+         {missing_description:?}"
+    );
+}
+
+/// The issue's own "Done when" for the product layer: the seven `label` values must be
+/// pairwise distinct -- a picker showing the same text for two different connector kinds
+/// would be exactly the "not derivable" problem W3 exists to fix, reintroduced one level up.
+/// Failures name both kinds sharing a value, not just a count.
+#[test]
+fn the_seven_labels_are_pairwise_distinct() {
+    let declarations = all_seven_declarations();
+    let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for declaration in &declarations {
+        let kind = kind_of(declaration);
+        let label = declaration
+            .label
+            .as_deref()
+            .unwrap_or_else(|| panic!("{kind} has no label at all -- run the presence test first"));
+        if let Some(previous_kind) = seen.insert(label.to_string(), kind) {
+            panic!(
+                "{previous_kind} and {kind} both carry rdfs:label {label:?} -- the seven \
+                 connector labels must be pairwise distinct"
+            );
+        }
+    }
+    assert_eq!(
+        seen.len(),
+        7,
+        "expected 7 distinct labels, one per connector"
+    );
+}
+
+/// The issue's own "Done when": the seven `description` values must be pairwise distinct,
+/// AND each must be longer than its own connector's `label` -- a description that is no
+/// longer than the label it accompanies has not actually described anything beyond naming
+/// it. Failures name both kinds sharing a value, or the specific kind whose description
+/// fails the length check, not just a count.
+#[test]
+fn the_seven_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_label() {
+    let declarations = all_seven_declarations();
+
+    let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for declaration in &declarations {
+        let kind = kind_of(declaration);
+        let label = declaration
+            .label
+            .as_deref()
+            .unwrap_or_else(|| panic!("{kind} has no label at all -- run the presence test first"));
+        let description = declaration.description.as_deref().unwrap_or_else(|| {
+            panic!("{kind} has no description at all -- run the presence test first")
+        });
+
+        assert!(
+            description.len() > label.len(),
+            "{kind}'s sh:description ({description:?}, {} chars) must be longer than its own \
+             rdfs:label ({label:?}, {} chars)",
+            description.len(),
+            label.len()
+        );
+
+        if let Some(previous_kind) = seen.insert(description.to_string(), kind) {
+            panic!(
+                "{previous_kind} and {kind} both carry sh:description {description:?} -- the \
+                 seven connector descriptions must be pairwise distinct"
+            );
+        }
+    }
+    assert_eq!(
+        seen.len(),
+        7,
+        "expected 7 distinct descriptions, one per connector"
+    );
 }
