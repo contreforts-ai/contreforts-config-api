@@ -663,6 +663,78 @@ async fn an_undeclared_kind_is_a_named_refusal_not_an_empty_value_document() {
     }
 }
 
+/// The *writing* verbs refuse an undeclared kind too, at this route's own vocabulary check,
+/// before anything reaches the store.
+///
+/// Added by a3 (W7 review). The `GET`-only test above is satisfied by any 4xx naming the kind,
+/// and a route that accepted `visio`'s vocabulary would still answer `404 connector 'visio' is
+/// not configured` on a read -- so it passes for the wrong reason, which a mutation making
+/// `form_schema_for` ignore its `kind` argument demonstrated. `PUT` is the verb where that
+/// matters: with no declared field vocabulary there is nothing to key the write on, and the
+/// fallback is storing whatever arrived under `core:` -- the mixed-namespace state
+/// `ConnectorNamespace::field_iri` refuses per field (contreforts-kg#21). `DELETE` is included
+/// because `remove_connector` is a silent no-op for a kind it does not find, so without this
+/// route's own check it would answer `204` for a kind it can never have stored -- and `DELETE`
+/// is therefore the half of this test that only `declared_schema` can satisfy. W6 refuses the
+/// `PUT` one layer down with the *same* wording (`contreforts-config/src/config_graph.rs:1360`),
+/// so the `PUT` half deliberately does **not** claim to tell the two layers apart; what it pins
+/// is that the write is refused with a named reason and stores nothing.
+#[tokio::test]
+async fn writing_or_deleting_an_undeclared_kind_is_refused_by_this_routes_own_vocabulary_check() {
+    let h = common::harness();
+    seed_company(&h.router, SLUG).await;
+
+    for kind in ["visio", "matrix", "smtp", "vector_store"] {
+        let url = format!("/api/v1/companies/{SLUG}/connector-values/{kind}/{LABEL}");
+
+        for (method, body) in [
+            (
+                Method::PUT,
+                Some(json!({ "values": { "label": LABEL, "token": "should-never-be-stored" } })),
+            ),
+            (Method::DELETE, None),
+        ] {
+            let (status, response) = request(&h.router, method.clone(), &url, body).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{method} {url} must be refused with 400 -- '{kind}' declares no field \
+                 vocabulary, so there is nothing for a generic route to key on and the only \
+                 fallback is storing under core:. Got {status} with body {response}"
+            );
+            let text = response.to_string();
+            assert!(
+                text.contains(kind),
+                "the refusal for {method} {url} must name the kind, got: {response}"
+            );
+            assert!(
+                text.contains("no declaration in force"),
+                "the refusal for {method} {url} must say *why* -- 'no declaration in force' -- \
+                 rather than surfacing as some generic client error a caller cannot act on. \
+                 (This route and W6 word it identically, so this does not distinguish which \
+                 layer refused; the DELETE case above is the one only this route can answer.) \
+                 Got: {response}"
+            );
+        }
+    }
+
+    // Nothing was stored by any of the refused PUTs.
+    let (status, connectors) = request(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/companies/{SLUG}/connectors"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "listing typed connectors");
+    assert_eq!(
+        connectors.as_array().map(Vec::len),
+        Some(0),
+        "a refused PUT must not have stored anything, but the company now has connectors: \
+         {connectors}"
+    );
+}
+
 // ── delete ────────────────────────────────────────────────────────────────────
 
 /// `DELETE` removes the instance, and the following `GET` is a `404`.
