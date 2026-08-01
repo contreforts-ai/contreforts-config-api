@@ -84,6 +84,24 @@ pub async fn request(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    let (status, _headers, json) = request_with_headers(router, method, uri, body).await;
+    (status, json)
+}
+
+/// As [`request`], but also hands back the response headers.
+///
+/// Phase F W7 (contreforts/contreforts-config-api#42) is the first thing in this crate to put a
+/// contract on a *header* -- `ETag` on `/api/v1/product-graph/forms[/{kind}]`, which the webui
+/// uses to notice the schema moved under an open tab. [`request`] drops the whole response head,
+/// so it cannot see one; this is the same function with the head kept, and `request` is now a
+/// thin wrapper over it so the two can never drift.
+#[allow(dead_code)]
+pub async fn request_with_headers(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
     let mut builder = Request::builder().method(method).uri(uri);
     let body = match body {
         Some(v) => {
@@ -95,6 +113,7 @@ pub async fn request(
     let req = builder.body(body).expect("build request");
     let response = router.clone().oneshot(req).await.expect("router responds");
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("collect body");
@@ -103,8 +122,104 @@ pub async fn request(
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
-    (status, json)
+    (status, headers, json)
 }
+
+/// Every declared connector kind's `sh:path` local-name set, as a literal.
+///
+/// Byte-identical to the table `tests/product_graph.rs`'s
+/// `each_connector_kind_serves_exactly_its_declared_field_set` already holds inline
+/// (contreforts-config-api#27). W7 (contreforts-config-api#42) requires the digested
+/// `/product-graph/forms` surface to be checked against **the same** seven literal sets rather
+/// than a set re-derived from `declarations()` at test time -- a re-derived expectation compares
+/// the implementation to itself and passes for any implementation at all.
+///
+/// It lives here rather than being hoisted out of `tests/product_graph.rs` because W7's own
+/// acceptance criteria require that file's seven tests to keep passing **unmodified**. The
+/// duplication is prevented from drifting by
+/// `tests/product_graph_forms.rs::the_raw_and_digested_surfaces_agree_on_every_declared_field_set`,
+/// which asserts this table against the *raw* `/product-graph/connectors` route as well as the
+/// digested one: a change to one copy without the other fails there.
+#[allow(dead_code)]
+pub const DECLARED_FIELD_SETS: &[(&str, &[&str])] = &[
+    ("forgejo", &["label", "instanceUrl", "token"]),
+    ("gitlab", &["label", "instanceUrl", "token"]),
+    (
+        "erpnext",
+        &["companyName", "instanceUrl", "apiKey", "apiSecret"],
+    ),
+    ("pennylane", &["token", "baseUrl"]),
+    (
+        "caldav",
+        &[
+            "label",
+            "instanceUrl",
+            "calendarHome",
+            "customer",
+            "authMode",
+            "username",
+            "password",
+            "token",
+        ],
+    ),
+    (
+        "o365",
+        &[
+            "label",
+            "userPrincipal",
+            "customer",
+            "authMode",
+            "tenantId",
+            "clientId",
+            "clientSecret",
+            "token",
+            "refreshToken",
+        ],
+    ),
+    (
+        "stalwart",
+        &[
+            "label",
+            "jmapBaseUrl",
+            "adminUser",
+            "adminPass",
+            "listenPort",
+            "stateDir",
+            "dbPath",
+            "smtpLocalHost",
+            "smtpLocalPort",
+            "smtpRelayHost",
+            "smtpRelayPort",
+            "imipAnchorDomain",
+            "ollamaUrl",
+            "ollamaModel",
+            "ollamaTimeoutSecs",
+            "customer",
+        ],
+    ),
+];
+
+/// Every declared kind's `contreforts:secret true` field set, as a literal.
+///
+/// **Seven kinds, not six.** contreforts-config-api#42 states "six of the seven kinds carry at
+/// least one `contreforts:secret true` field"; read off the seven `declaration.ttl` files and
+/// confirmed against `contreforts_declaration::form_schemas(PRODUCT_GRAPH_TTL)`, it is all
+/// seven -- every kind below has a non-empty set. The issue's own "Round trip, secret half, per
+/// kind that has one (6 assertions)" is therefore 7 assertions.
+///
+/// A literal, not a projection of the served schema's own `secret` flags: a digest that lost the
+/// flag on every field would make a self-derived expectation vacuously true while the API served
+/// every stored secret in the clear.
+#[allow(dead_code)]
+pub const DECLARED_SECRET_FIELDS: &[(&str, &[&str])] = &[
+    ("forgejo", &["token"]),
+    ("gitlab", &["token"]),
+    ("erpnext", &["apiKey", "apiSecret"]),
+    ("pennylane", &["token"]),
+    ("caldav", &["password", "token"]),
+    ("o365", &["clientSecret", "token", "refreshToken"]),
+    ("stalwart", &["adminPass"]),
+];
 
 /// Create a company, asserting it worked. Most tests need one before they can
 /// configure anything.

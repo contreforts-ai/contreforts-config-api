@@ -74,6 +74,8 @@ use tower_http::cors::{Any, CorsLayer};
 /// | GET PUT DELETE | `/companies/{slug}` |
 /// | GET POST | `/companies/{slug}/connectors` |
 /// | GET DELETE | `/companies/{slug}/connectors/{connector}` (`?label=`) |
+/// | GET PUT DELETE | `/companies/{slug}/connector-values/{kind}` |
+/// | GET PUT DELETE | `/companies/{slug}/connector-values/{kind}/{label}` |
 /// | GET PUT DELETE | `/companies/{slug}/connectors/{connector}/{label}/mappings` |
 /// | GET | `/companies/{slug}/connectors/{connector}/{label}/mappings/resolve` |
 /// | GET POST | `/companies/{slug}/vector-stores` |
@@ -89,6 +91,7 @@ use tower_http::cors::{Any, CorsLayer};
 /// | POST | `/companies/{slug}/sparql-templates/ensure-defaults` |
 /// | POST | `/graph/sparql/query`, `/graph/sparql/update` |
 /// | GET | `/product-graph/connectors`, `/product-graph/connectors/{kind}` |
+/// | GET | `/product-graph/forms`, `/product-graph/forms/{kind}` (`ETag`) |
 ///
 /// CORS comes from `WEBUI_ORIGIN` when set (comma-separated allow-list),
 /// otherwise `Any`.
@@ -97,6 +100,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::health::routes())
         .merge(routes::companies::routes())
         .merge(routes::connectors::routes())
+        .merge(routes::connector_values::routes())
         .merge(routes::mappings::routes())
         .merge(routes::vector_stores::routes())
         .merge(routes::knowledge_bases::routes())

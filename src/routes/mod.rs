@@ -1,6 +1,7 @@
 pub mod agent_defs;
 pub mod agents;
 pub mod companies;
+pub mod connector_values;
 pub mod connectors;
 pub mod graph;
 pub mod health;
