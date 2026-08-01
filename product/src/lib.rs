@@ -215,4 +215,50 @@ mod tests {
         assert!(PRODUCT_GRAPH_TRIPLE_COUNT > 0);
         assert!(PRODUCT_GRAPH_TTL.contains("stalwart"));
     }
+
+    /// contreforts/contreforts-config-api#41 (phase F item W5): W5 adds a
+    /// build-time call to `contreforts_declaration::form_schemas` as an
+    /// **assertion** -- `build.rs` looks at the `Result` and either
+    /// continues or panics. It must not write the digest anywhere.
+    ///
+    /// That distinction is the whole framing of the item: nothing
+    /// downstream consumes a build-produced digest (W7's route digests
+    /// [`PRODUCT_GRAPH_TTL`] at runtime), so a product whose `build.rs`
+    /// omits the call still gets a working form -- it only loses the
+    /// early failure. The moment a third file appears in `OUT_DIR`, that
+    /// stops being true: something now *depends* on the build having
+    /// digested, and `product/` has quietly acquired a mandatory
+    /// contreforts-owned pipeline step.
+    ///
+    /// `env!("OUT_DIR")` is the same one `include!` above uses, so this
+    /// inspects the directory this very build wrote, not a guess at
+    /// where it might be. Ungated: `build.rs` writes exactly these two
+    /// files with every connector feature off just as it does with all
+    /// seven on.
+    #[test]
+    fn the_build_writes_exactly_two_files_to_out_dir_and_no_digest_artifact() {
+        let out_dir = std::path::Path::new(env!("OUT_DIR"));
+
+        let mut found: Vec<String> = std::fs::read_dir(out_dir)
+            .unwrap_or_else(|e| panic!("OUT_DIR {} is not readable: {e}", out_dir.display()))
+            .map(|entry| {
+                entry
+                    .expect("OUT_DIR entry readable")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        found.sort();
+
+        assert_eq!(
+            found,
+            vec!["generated.rs".to_string(), "product-graph.ttl".to_string()],
+            "build.rs must write exactly `product-graph.ttl` and `generated.rs` to OUT_DIR \
+             ({}); W5's form-schema digest is an assertion, not an artifact, so a third file \
+             here means the build now emits a digest something downstream can come to depend \
+             on. Found: {found:?}",
+            out_dir.display()
+        );
+    }
 }

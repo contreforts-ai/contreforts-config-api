@@ -1129,4 +1129,134 @@ mod tests {
         assert_eq!(local_name("https://example.org/no-fragment/token"), "token");
         assert_eq!(local_name("plain"), "plain");
     }
+
+    // ─────────────────────────────────────────────────────────────────
+    // contreforts/contreforts-config-api#41 (phase F item W5): the
+    // extracted failure renderer.
+    //
+    // `build.rs` today writes this numbering inline inside `fn main()`,
+    // where nothing can test it -- `build.rs` is compiled into neither
+    // the library nor any test target (see its own doc comment, and
+    // this file's). W5 adds a SECOND failure path (the form digest),
+    // and two hand-rolled copies of the same numbering is how the two
+    // silently drift apart. So the renderer moves here, into the
+    // shared-source module `build.rs` and `lib.rs` both compile, and
+    // `build.rs` calls it for both paths.
+    //
+    // The contract these two tests pin, exactly:
+    //
+    //     contreforts-product: {what} -- {N} failure(s):
+    //       1. {first}
+    //       2. {second}
+    //       3. {third}
+    //
+    // No trailing newline. `what` is supplied by the caller so the two
+    // paths differ only in that phrase.
+    // ─────────────────────────────────────────────────────────────────
+
+    /// Three synthetic failures, rendered. Asserts the *whole* string,
+    /// not a scatter of `contains`, because that is the only assertion
+    /// that catches a renderer which numbers correctly but drops the
+    /// header, or gets the header right and numbers from zero.
+    ///
+    /// The three `contains` checks that follow the equality are
+    /// deliberately redundant with it: they are the item's own
+    /// done-when wording, kept legible at the point of failure so a
+    /// reader of a red run sees *which* numbering property broke
+    /// rather than a wall-of-text string diff.
+    #[test]
+    fn render_numbered_failures_numbers_every_failure_and_names_the_count() {
+        let failures = [
+            "alpha: the first thing went wrong".to_string(),
+            "beta: the second thing went wrong".to_string(),
+            "gamma: the third thing went wrong".to_string(),
+        ];
+
+        let rendered = render_numbered_failures("three synthetic things happened", &failures);
+
+        assert_eq!(
+            rendered,
+            "contreforts-product: three synthetic things happened -- 3 failure(s):\n  \
+             1. alpha: the first thing went wrong\n  \
+             2. beta: the second thing went wrong\n  \
+             3. gamma: the third thing went wrong",
+            "the rendered failure list must be exactly the documented format; got:\n{rendered}"
+        );
+
+        // Numbering: 1-based, and every failure carries its own index.
+        // Asserting the number and its failure text TOGETHER, on one
+        // line, is what makes this non-vacuous -- `contains("  1. ")`
+        // and `contains("alpha: ...")` as separate assertions both pass
+        // against a renderer that pairs the wrong number with the wrong
+        // failure.
+        assert!(
+            rendered.contains("  1. alpha: the first thing went wrong"),
+            "failure 1 must be rendered as `  1. ` followed by its own text; got:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("  2. beta: the second thing went wrong"),
+            "failure 2 must be rendered as `  2. ` followed by its own text; got:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("  3. gamma: the third thing went wrong"),
+            "failure 3 must be rendered as `  3. ` followed by its own text; got:\n{rendered}"
+        );
+
+        // The header must state how many there are. A build that lists
+        // three failures under a header saying one is worse than no
+        // header at all.
+        assert!(
+            rendered.contains("3 failure(s)"),
+            "the header must name the failure count, `3 failure(s)`; got:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("three synthetic things happened"),
+            "the header must name what failed, as supplied by the caller; got:\n{rendered}"
+        );
+
+        // Nothing is dropped and nothing is invented: exactly one
+        // header line plus one line per failure.
+        assert_eq!(
+            rendered.lines().count(),
+            4,
+            "expected 1 header line + 3 failure lines; got:\n{rendered}"
+        );
+    }
+
+    /// The extraction must be behaviour-preserving. This is the message
+    /// `build.rs:162-177` renders today, spelled out as a literal: if
+    /// moving the code here changes one byte of what a connector author
+    /// reads when their declaration will not assemble, this fails.
+    #[test]
+    fn render_numbered_failures_reproduces_todays_assembly_panic_message_byte_for_byte() {
+        let errors = [
+            AssembleError("contreforts-connector-forgejo: boom".to_string()),
+            AssembleError("contreforts-connector-gitlab: also boom".to_string()),
+        ];
+
+        let rendered =
+            render_numbered_failures("the product graph could not be assembled", &errors);
+
+        assert_eq!(
+            rendered,
+            "contreforts-product: the product graph could not be assembled -- 2 failure(s):\n  \
+             1. contreforts-connector-forgejo: boom\n  \
+             2. contreforts-connector-gitlab: also boom",
+            "the assembly-failure message must survive the extraction unchanged; got:\n{rendered}"
+        );
+    }
+
+    /// One failure is still `1 failure(s)` -- the plural is deliberate
+    /// and matches what `build.rs` prints today. Pinned so nobody
+    /// "fixes" it into `1 failure` and quietly changes a message a
+    /// downstream grep may key on.
+    #[test]
+    fn render_numbered_failures_keeps_the_plural_for_a_single_failure() {
+        let errors = [AssembleError("only one".to_string())];
+        assert_eq!(
+            render_numbered_failures("the product graph could not be assembled", &errors),
+            "contreforts-product: the product graph could not be assembled -- 1 failure(s):\n  \
+             1. only one"
+        );
+    }
 }
