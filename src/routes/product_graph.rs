@@ -221,4 +221,158 @@ mod tests {
         assert_eq!(numeric_or_null(&Some("1".to_string())), json!(1));
         assert_eq!(numeric_or_null(&None), Value::Null);
     }
+
+    // ── Phase F item W7 (contreforts/contreforts-config-api#42) ───────────────
+    //
+    // The digest half of the warm-up, tested through the seam `validator.rs` already
+    // established for the same shape of problem: a public entry point that reads the real
+    // compiled-in graph (`build_connector_validator` / `warm`) plus a private half that takes
+    // the Turtle as a parameter (`build_connector_validator_from` / `build_forms`), so a test
+    // can hand it a graph the real dependency could never produce.
+    //
+    // `warm()` itself is deliberately parameterless -- reading the real
+    // `contreforts_product::PRODUCT_GRAPH_TTL` is the whole point of it -- so what is asserted
+    // about `warm()` here is the success case. That `server::run` calls it, propagates its
+    // `Err`, and does so before binding is asserted by `tests/startup_warm_up.rs`, which says
+    // in its own module doc why that half cannot be behavioural.
+
+    /// SYNTHETIC, not a real connector, and not reachable from any product build: a node shape
+    /// that passes `declarations()` -- it satisfies every meta-shape and every D2/D14/D15 lint
+    /// on its own -- and then fails the W4 digest, because `xsd:hexBinary` is legal SHACL with
+    /// no form control in this system. Adapted from contreforts-core's own
+    /// `declaration/tests/fixtures/synthetic-unmapped-datatype.ttl`.
+    ///
+    /// It has to fail *after* `declarations()` rather than in it: a malformed graph would prove
+    /// only that bad Turtle is refused, which `all_connectors()` already did before W7. The
+    /// digest is the new failure surface, and `UnmappedDatatype` is the variant that names a
+    /// connector kind, a `sh:path` and the offending construct.
+    const UNDIGESTIBLE_TTL: &str = r#"
+@prefix rdfs:         <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh:           <http://www.w3.org/ns/shacl#> .
+@prefix xsd:          <http://www.w3.org/2001/XMLSchema#> .
+@prefix contreforts:  <https://contreforts.ds-labs.org/ontologies/declaration#> .
+@prefix unmapped:     <https://contreforts.ds-labs.org/ontologies/unmapped-datatype-test#> .
+
+unmapped:UnmappedDatatypeConnectorShape a sh:NodeShape ;
+    sh:targetClass unmapped:UnmappedDatatypeConnector ;
+    contreforts:category "test-only" ;
+    sh:property [
+        sh:path unmapped:label ;
+        sh:name "Label" ;
+        sh:datatype xsd:string ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:group unmapped:GeneralGroup ;
+        sh:order 1 ;
+    ] ;
+    sh:property [
+        sh:path unmapped:fingerprint ;
+        sh:name "Fingerprint" ;
+        sh:datatype xsd:hexBinary ;
+        sh:maxCount 1 ;
+        sh:group unmapped:GeneralGroup ;
+        sh:order 2 ;
+    ] .
+
+unmapped:GeneralGroup a sh:PropertyGroup ;
+    rdfs:label "General" ;
+    sh:order 1 .
+"#;
+
+    /// The failure the warm-up exists to catch, at the one place it can be exercised: a graph
+    /// that digests to `Err` must come back as `Err`, naming the connector kind it came from.
+    ///
+    /// Never a partial success. There is deliberately no "here are six schemas and one error"
+    /// middle ground anywhere in this pipeline: a form schema that is quietly one field short
+    /// is the twelve-times-repeated defect (contreforts/contreforts-workspace#19 comment 6689)
+    /// the whole digest exists to convert into one named failure.
+    #[test]
+    fn build_forms_over_an_undigestible_graph_is_an_err_naming_the_connector_kind() {
+        let error = match build_forms(UNDIGESTIBLE_TTL) {
+            Ok(schemas) => panic!(
+                "a graph declaring sh:datatype xsd:hexBinary -- which this system has no form \
+                 control for -- must be refused, not digested into {} schema(s). A fallback to a \
+                 text box here renders a hex blob as a plain input and reports success",
+                schemas.len()
+            ),
+            Err(e) => e,
+        };
+
+        assert!(
+            error.contains("unmapped-datatype-test"),
+            "the error must name the connector kind it came from, so the message alone is enough \
+             to act on without going back to the graph; got: {error}"
+        );
+        assert!(
+            error.contains("fingerprint"),
+            "the error must name the offending sh:path local name; got: {error}"
+        );
+    }
+
+    /// `warm()` over the real, compiled-in product graph is `Ok`.
+    ///
+    /// Without this, `build_forms`'s refusal above could be satisfied by a `warm()` that refuses
+    /// everything, and the server would simply never start.
+    #[test]
+    fn warm_succeeds_on_the_real_compiled_in_product_graph() {
+        warm().expect(
+            "the compiled-in PRODUCT_GRAPH_TTL must digest cleanly -- if this fails, the server \
+             refuses to start, which is the intended behaviour and means a declaration or a lint \
+             in another submodule has moved",
+        );
+    }
+
+    /// The digest walks **every** connector shape in the aggregate graph.
+    ///
+    /// This is the unit-level twin of `tests/product_graph_forms.rs`'s exactly-7 assertion, and
+    /// the check that W7 has not inherited contreforts-config-api#37: that issue's title
+    /// over-claims `declarations()`, but its own pinned test calls
+    /// `contreforts_declaration::validate` -- the *singular* entry point, which folds the whole
+    /// aggregate union into ONE `Declaration`. Anything built on it yields 1 here, not 7.
+    #[test]
+    fn build_forms_over_the_real_graph_yields_one_schema_per_declared_kind() {
+        let schemas = build_forms(contreforts_product::PRODUCT_GRAPH_TTL)
+            .expect("the real product graph digests");
+        let kinds: Vec<&str> = schemas.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(
+            schemas.len(),
+            7,
+            "expected 7 form schemas, one per declared connector kind, got {}: {kinds:?}. 1 here \
+             means the digest was fed contreforts_declaration::validate()'s single aggregated \
+             Declaration instead of declarations()' one-per-kind list",
+            schemas.len()
+        );
+    }
+
+    /// The graph version is a function of the graph: identical for the same Turtle, different
+    /// for a Turtle with one more triple in it.
+    ///
+    /// The webui compares it to notice the schema moved under an open tab (W8's failure table).
+    /// A constant satisfies "stable across two calls" perfectly and is useless, so stability
+    /// alone is not enough to assert -- the second half is what makes the first half mean
+    /// anything.
+    #[test]
+    fn the_graph_version_is_deterministic_and_moves_when_the_graph_does() {
+        let real = contreforts_product::PRODUCT_GRAPH_TTL;
+        assert_eq!(
+            graph_version(real),
+            graph_version(real),
+            "the same graph must hash to the same version on every call"
+        );
+
+        // One added triple, in a namespace nothing else touches, so the only difference between
+        // the two inputs is that triple.
+        let one_more_triple = format!(
+            "{real}\n<https://contreforts.ds-labs.org/ontologies/graph-version-test#s> \
+             <https://contreforts.ds-labs.org/ontologies/graph-version-test#p> \"o\" .\n"
+        );
+        assert_ne!(
+            graph_version(real),
+            graph_version(&one_more_triple),
+            "two different product graphs hashed identically -- the graph version does not \
+             actually depend on the graph, so a webui tab holding a stale schema would never be \
+             told. (Both hashed to '{}'.)",
+            graph_version(real)
+        );
+    }
 }
