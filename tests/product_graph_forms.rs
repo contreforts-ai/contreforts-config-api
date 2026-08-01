@@ -352,6 +352,19 @@ async fn caldavs_three_groups_are_connection_authentication_and_scope_in_that_or
 
 // ── variants ──────────────────────────────────────────────────────────────────
 
+/// One alternative's expectation: `(discriminant value, shown, required, hidden)`.
+///
+/// A named alias purely to satisfy `clippy::type_complexity` under the workspace's
+/// `-D warnings` gate; the tuple it names is unchanged, as is every value built from it. Added
+/// by a2 (W7 GREEN) on top of a1's RED commit and flagged in the task report -- the only edit
+/// this chain made to a1's test files, and it touches no assertion.
+type VariantExpectation = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
 /// caldav's `sh:xone` reaches the client as presentation rules, for **both** auth modes.
 ///
 /// A rule set that covered only the first alternative would render a form that can be switched
@@ -374,7 +387,7 @@ async fn caldav_variants_carry_shown_required_and_hidden_for_both_auth_modes() {
         rules
     );
 
-    let expected: [(&str, &[&str], &[&str], &[&str]); 2] = [
+    let expected: [VariantExpectation; 2] = [
         (
             "basic",
             &["username", "password"],

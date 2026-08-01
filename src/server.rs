@@ -104,6 +104,18 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
     // and hard-fails if it covers zero connector kinds.
     let validator = Arc::new(build_connector_validator()?);
 
+    // contreforts-config-api#42 (phase F W7): force the product-graph digest here, before the
+    // listener exists, so a graph this process cannot digest is a boot failure rather than a 500
+    // the first user to open the config UI discovers. `build_connector_validator` above does NOT
+    // already cover this -- it builds contreforts-kg's SHACL-only ConnectorValidator, which never
+    // runs contreforts-declaration's D2/D15/entityKind lints, so the two can diverge.
+    //
+    // Better, not a fix: the graph is exactly as undigestible either way, and a lint tightening
+    // in another submodule can still break this crate with no edit here (contreforts-workspace#83
+    // did exactly that in phase E). What changes is who finds out, and that an undigestible graph
+    // stops costing a full lint-pipeline run per request for the life of the process.
+    crate::routes::product_graph::warm()?;
+
     let (event_tx, _initial_subscriber) = broadcast::channel(EVENT_BUFFER);
     let command_tx = spawn_writer(
         config_store.clone(),

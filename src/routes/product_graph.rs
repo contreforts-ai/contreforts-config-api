@@ -22,6 +22,11 @@
 //!   contributing connector kind.
 //! - `GET /api/v1/product-graph/connectors/{kind}` -> `200`, the same single object; `404`
 //!   naming `kind` when the product graph does not declare it.
+//! - `GET /api/v1/product-graph/forms` -> `200`, a JSON array of exactly one
+//!   [`contreforts_declaration::FormSchema`] per contributing connector kind, plus an `ETag`
+//!   carrying [`graph_version`].
+//! - `GET /api/v1/product-graph/forms/{kind}` -> `200`, the same single schema, same `ETag`;
+//!   `404` naming `kind` otherwise.
 //!
 //! Each connector object: `{ "kind", "category", "ui_shape", "properties": [...],
 //! "variants": [...] }`. Each property object carries every field
@@ -36,13 +41,54 @@
 //! response needs). `variants` is non-empty only for a `discriminated-union` connector (caldav,
 //! o365 today): one object per `sh:xone` alternative, `{ "discriminant_value", "properties" }`,
 //! that alternative's OWN field set -- not the flat list above.
+//!
+//! ## The raw surface and the digested one (phase F W7, contreforts-config-api#42)
+//!
+//! The two `connectors` routes above serve the **raw** SHACL metadata: a client wanting a form
+//! from them has to decide, in JavaScript, that `sh:datatype xsd:integer` means a spinner and
+//! `contreforts:secret true` means a password box. The two `forms` routes serve W4's **digest**
+//! of the same graph, where that decision has already been made in Rust: resolved `sh:group`s
+//! with their own label and order, a closed `control` discriminant, an explicit `secret` flag,
+//! and `sh:xone` rendered as `shown`/`required`/`hidden` presentation rules. Neither route is
+//! built on the other; both walk [`contreforts_declaration::declarations`] (the digest via
+//! [`contreforts_declaration::form_schemas`], which calls it), never
+//! [`contreforts_declaration::validate`].
+//!
+//! `FormSchema` is served **verbatim**, not re-modelled into a second wire struct -- W4's own
+//! doc comment settles that ("this type *is* the wire contract"). So `control` arrives as
+//! serde's default external tagging: `{"Text": {...}}`, `{"Integer": {...}}`,
+//! `{"Select": {...}}`, and the bare string `"Secret"`. The one thing W7 adds around it is the
+//! `ETag`, which is why [`graph_version`] is a header on this surface rather than a body field:
+//! putting it inside the body would be a change to `FormSchema`'s wire shape and belongs in
+//! core. The value-document surface ([`crate::routes::connector_values`]) has an envelope of
+//! its own and carries the same string there as `graph_version`.
+//!
+//! ## The warm-up
+//!
+//! [`warm`] is called once from [`crate::server::run`], before the listener binds. It forces
+//! every `OnceLock` in this module from the compiled-in graph and propagates the first failure,
+//! so a product graph this process cannot digest is a **boot failure** rather than a 500 the
+//! first user to open the config UI discovers.
+//!
+//! That is better, not a fix. The graph is exactly as undigestible either way, and nothing here
+//! makes a lint tightening in another submodule any less able to break this crate --
+//! `contreforts-core`'s `lint/core_ns.rs` records contreforts-workspace#83 doing precisely that,
+//! naming `PRODUCT_GRAPH_TTL` as "the graph that actually surfaces the gap". What changes is who
+//! finds out. It also bounds the cost of the failure: the caches below hold **only successes**
+//! (the `?` returns before `get_or_init` is reached), so without a warm-up an undigestible graph
+//! re-runs the whole lint pipeline on every request for the life of the process.
 
 use std::sync::OnceLock;
 
-use axum::{Json, Router, extract::Path, routing::get};
+use axum::{
+    Json, Router,
+    extract::Path,
+    http::header::{ETAG, HeaderName},
+    routing::get,
+};
 use serde_json::{Value, json};
 
-use contreforts_declaration::{Declaration, DeclarationVariant, PropertyShape};
+use contreforts_declaration::{Declaration, DeclarationVariant, FormSchema, PropertyShape};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -51,6 +97,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/product-graph/connectors", get(list))
         .route("/product-graph/connectors/{kind}", get(get_one))
+        .route("/product-graph/forms", get(list_forms))
+        .route("/product-graph/forms/{kind}", get(get_one_form))
 }
 
 async fn list() -> Result<Json<Vec<Value>>, ApiError> {
@@ -69,6 +117,134 @@ async fn get_one(Path(kind): Path<String>) -> Result<Json<Value>, ApiError> {
         })
         .map(Json)
 }
+
+// ── The digested surface (phase F W7, contreforts-config-api#42) ─────────────
+
+/// One header pair, built once per response. `ETag`'s grammar quotes the entity tag; a client
+/// comparing two of these compares the quoted strings, and every reader in this tree
+/// (`tests/product_graph_forms.rs::etag_value`, W8's webui) strips the quotes before comparing.
+fn etag_header() -> [(HeaderName, String); 1] {
+    [(ETAG, format!("\"{}\"", cached_graph_version()))]
+}
+
+type EtaggedJson<T> = ([(HeaderName, String); 1], Json<T>);
+
+async fn list_forms() -> Result<EtaggedJson<&'static Vec<FormSchema>>, ApiError> {
+    Ok((etag_header(), Json(all_forms()?)))
+}
+
+async fn get_one_form(
+    Path(kind): Path<String>,
+) -> Result<EtaggedJson<&'static FormSchema>, ApiError> {
+    Ok((etag_header(), Json(form_schema_for(&kind)?)))
+}
+
+/// The digested schema for one connector kind, or a `404` **naming it**.
+///
+/// Shared with [`crate::routes::connector_values`], which needs the same lookup for a different
+/// reason (its `secret` flags and its `variants`) and must agree with this one about which kinds
+/// exist: a value route that accepted a kind this route 404s would be storing values against a
+/// vocabulary no form can render.
+pub(crate) fn form_schema_for(kind: &str) -> Result<&'static FormSchema, ApiError> {
+    all_forms()?
+        .iter()
+        .find(|schema| schema.kind == kind)
+        .ok_or_else(|| {
+            ApiError::NotFound(format!(
+                "connector kind '{kind}' -- the compiled-in product graph declares no such kind, \
+                 so there is no form schema to serve for it"
+            ))
+        })
+}
+
+/// The digested form schemas, built once and cached for the process's lifetime -- same idiom,
+/// and same "cached only on success" caveat, as [`all_connectors`] below; see the module doc
+/// comment on [`warm`] for what bounds that.
+fn all_forms() -> Result<&'static Vec<FormSchema>, ApiError> {
+    static CACHE: OnceLock<Vec<FormSchema>> = OnceLock::new();
+    if let Some(cached) = CACHE.get() {
+        return Ok(cached);
+    }
+    let schemas = build_forms(contreforts_product::PRODUCT_GRAPH_TTL).map_err(|e| {
+        ApiError::Internal(format!(
+            "the compiled-in product graph could not be digested into form schemas -- see \
+             {}::warm(), which is meant to turn this into a startup failure rather than a \
+             per-request 500: {e}",
+            module_path!()
+        ))
+    })?;
+    Ok(CACHE.get_or_init(|| schemas))
+}
+
+/// The testable half of [`all_forms`]: takes the Turtle as a parameter so a test can hand it a
+/// graph `contreforts-product` could never produce. Mirrors `validator.rs`'s own
+/// `build_connector_validator` / `build_connector_validator_from` split, for the same reason.
+///
+/// Every [`contreforts_declaration::DigestError`] is rendered, not just the first: one property
+/// shape can carry two unsupported constructs at once, and a connector author fixing them one
+/// rebuild at a time is the cost of truncating the list. The `Err` type is `String` rather than
+/// `Vec<DigestError>` because both callers want a message -- [`all_forms`] to put in an
+/// `ApiError`, [`warm`] to put in an `anyhow::Error` -- and neither can act on the variants.
+fn build_forms(ttl: &str) -> Result<Vec<FormSchema>, String> {
+    contreforts_declaration::form_schemas(ttl).map_err(|errors| {
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+/// A stable fingerprint of the product graph, served as the `ETag` on this surface and as
+/// `graph_version` on the value-document surface, so a webui tab can notice that the schema it
+/// is holding moved underneath it (W8's failure table).
+///
+/// FNV-1a over the Turtle's bytes, rendered as 16 hex digits. Three deliberate choices:
+///
+/// - **The TTL, not the serialised `Vec<FormSchema>`.** Hashing the payload would be the tighter
+///   cache key; hashing the graph is stable against a W4 refactor that changes the digest's
+///   internals without changing what is served (contreforts-config-api#42 "Unsettled 2", which
+///   settles this direction).
+/// - **A hand-rolled hash, not [`std::hash::DefaultHasher`].** `DefaultHasher`'s output is
+///   explicitly not guaranteed stable across Rust releases; this value reaches a client and is
+///   compared to one it stored earlier, so a toolchain upgrade silently invalidating every open
+///   tab is not a trade worth making for a saved function body.
+/// - **Not a cryptographic digest.** Nothing here is adversarial: the graph is compiled into the
+///   binary, so a collision would have to be built into the product's own source.
+fn graph_version(ttl: &str) -> String {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    let mut hash = FNV_OFFSET_BASIS;
+    for byte in ttl.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("{hash:016x}")
+}
+
+/// [`graph_version`] of the compiled-in graph, computed once.
+pub(crate) fn cached_graph_version() -> &'static str {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    CACHE.get_or_init(|| graph_version(contreforts_product::PRODUCT_GRAPH_TTL))
+}
+
+/// Force every cache in this module from the compiled-in product graph, at startup, and
+/// propagate the first failure.
+///
+/// Deliberately parameterless: reading the real [`contreforts_product::PRODUCT_GRAPH_TTL`] is
+/// the entire point of it, and a seam that let a caller substitute a different graph would mean
+/// the wiring under test is not the wiring that ships. [`build_forms`] is the testable half.
+///
+/// See this module's doc comment for what this does and does not buy.
+pub fn warm() -> anyhow::Result<()> {
+    all_connectors().map_err(|e| anyhow::anyhow!("{e}"))?;
+    all_forms().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let _ = cached_graph_version();
+    Ok(())
+}
+
+// ── The raw surface (contreforts-config-api#27) ──────────────────────────────
 
 /// Built once from the compiled-in [`contreforts_product::PRODUCT_GRAPH_TTL`] and cached for
 /// the process's lifetime -- the shapes graph is baked in at compile time and never changes at

@@ -6,6 +6,7 @@
 //! from. The actor pulls one [`WriteCommand`] at a time and runs it on a
 //! `spawn_blocking` thread so the async runtime stays free.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oxigraph::model::NamedNode;
@@ -19,7 +20,7 @@ use contreforts_config::{
     ConnectorConfig, KnowledgeBaseConfig, SparqlTemplateConfig,
 };
 use contreforts_core::namespaces;
-use contreforts_declaration::ConnectorValidator;
+use contreforts_declaration::{ConnectorValidator, VariantRule};
 
 use crate::error::ApiError;
 use crate::events::ConfigEvent;
@@ -50,6 +51,26 @@ pub enum WriteCommand {
         slug: String,
         connector_type: String,
         label: Option<String>,
+        respond: Reply<()>,
+    },
+    /// Phase F W7 (contreforts-config-api#42): a connector write in the **declared vocabulary**,
+    /// keyed by `sh:path` local name, backed by W6's `set_declared_connector`.
+    ///
+    /// A second write variant beside [`WriteCommand::SetConnector`] rather than a translation
+    /// into it: the typed `ConnectorConfig` enum cannot express "this field was not mentioned",
+    /// which is the whole content of a form save that (by D8) never received the stored secret.
+    /// Both land on the same triples through the same actor, so they serialise against each
+    /// other -- which is what makes W6's non-atomic read-merge safe in this process.
+    SetDeclaredConnector {
+        slug: String,
+        kind: String,
+        label: Option<String>,
+        /// Absent key = unchanged; `Some` = set; `None` = clear. See
+        /// `ConfigGraph::set_declared_connector`'s own four-state table.
+        patch: BTreeMap<String, Option<String>>,
+        /// W4's presentation rules for `kind`, used by W6 to drop the fields the selected
+        /// alternative hides. Empty for a kind that declares no `sh:xone`.
+        variants: Vec<VariantRule>,
         respond: Reply<()>,
     },
     SetKnowledgeBase {
@@ -228,6 +249,23 @@ fn handle(
                 Some(ConfigEvent::ConnectorRemoved {
                     slug,
                     connector: connector_type,
+                    label,
+                })
+            });
+        }
+        WriteCommand::SetDeclaredConnector {
+            slug,
+            kind,
+            label,
+            patch,
+            variants,
+            respond,
+        } => {
+            let res = cfg.set_declared_connector(&slug, &kind, label.as_deref(), &patch, &variants);
+            settle(respond, res, event_tx, || {
+                Some(ConfigEvent::ConnectorUpdated {
+                    slug,
+                    connector: kind,
                     label,
                 })
             });

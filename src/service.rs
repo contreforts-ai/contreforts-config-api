@@ -5,6 +5,7 @@
 //! - Reads run on `spawn_blocking` and are throttled by a semaphore, so a burst
 //!   of complex SPARQL queries can't exhaust the blocking-thread pool.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oxigraph::sparql::{QueryResults, QuerySolution, SparqlEvaluator};
@@ -15,7 +16,7 @@ use contreforts_config::{
     AgentConfig, CompanyConfig, ConfigGraph, ConfigStore, ConfigStoreError, ConnectorConfig,
     KnowledgeBaseConfig, SparqlTemplateConfig,
 };
-use contreforts_declaration::ConnectorValidator;
+use contreforts_declaration::{ConnectorValidator, VariantRule};
 
 use crate::error::ApiError;
 use crate::events::ConfigEvent;
@@ -182,6 +183,25 @@ impl ConfigService {
             .await
     }
 
+    /// Read one connector's stored values keyed by declared `sh:path` local name (phase F W7).
+    ///
+    /// `Ok(None)` means "not configured" and stays distinguishable from `Ok(Some(map))` with an
+    /// empty map, which means "configured, every field cleared" -- W6 draws that line
+    /// deliberately and [`crate::routes::connector_values`] turns the first into a `404`.
+    ///
+    /// **No elision happens here.** This returns everything stored, secrets included; D8's
+    /// omission is applied at the route, against the digested schema's own `secret` flags. Any
+    /// future caller of this method inherits that obligation.
+    pub async fn get_declared_connector(
+        &self,
+        slug: String,
+        kind: String,
+        label: Option<String>,
+    ) -> Result<Option<BTreeMap<String, String>>, ApiError> {
+        self.read_config(move |cfg| cfg.get_declared_connector(&slug, &kind, label.as_deref()))
+            .await
+    }
+
     // ── Write path ───────────────────────────────────────────────────────────
 
     async fn dispatch<T, B>(&self, build: B) -> Result<T, ApiError>
@@ -216,6 +236,31 @@ impl ConfigService {
         self.dispatch(|respond| WriteCommand::SetConnector {
             slug,
             config: Box::new(config),
+            respond,
+        })
+        .await
+    }
+
+    /// Apply a declared-vocabulary patch to one connector (phase F W7).
+    ///
+    /// Goes through the same write actor every other mutation does, so it serialises against
+    /// them -- which is what makes W6's read-merge (read → merge → delete → rewrite, with no
+    /// transaction underneath) safe *in this process*. `contreforts-config` states that caveat
+    /// itself: a second embedder writing concurrently gets no such guarantee.
+    pub async fn set_declared_connector(
+        &self,
+        slug: String,
+        kind: String,
+        label: Option<String>,
+        patch: BTreeMap<String, Option<String>>,
+        variants: Vec<VariantRule>,
+    ) -> Result<(), ApiError> {
+        self.dispatch(|respond| WriteCommand::SetDeclaredConnector {
+            slug,
+            kind,
+            label,
+            patch,
+            variants,
             respond,
         })
         .await
