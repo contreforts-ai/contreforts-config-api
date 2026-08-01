@@ -35,11 +35,18 @@
 //!   2. Hand everything collected to `assemble::run`, which validates,
 //!      collision-checks, completeness-checks and unions -- Parts 2 and 3
 //!      of the issue, entirely in `assemble.rs` so it is testable there.
-//!   3. On success, write the product graph and a small generated Rust
-//!      module to `OUT_DIR` (mirrors contreforts-connector-forgejo's own
-//!      `build.rs`, which does the same for its single declaration). On
-//!      failure, `panic!` naming every failure collected, not just the
-//!      first.
+//!   3. Assert the assembled graph can be *digested into a form* --
+//!      `contreforts_declaration::form_schemas`, phase F item W5
+//!      (contreforts/contreforts-config-api#41). An assertion only: the
+//!      result is looked at and dropped, nothing is written, and a product
+//!      that omits this call still gets a working form (W7's route digests
+//!      the graph at runtime) -- it only loses the early failure.
+//!   4. On success, write the product graph and a small generated Rust
+//!      module to `OUT_DIR` -- exactly those two files, no third (mirrors
+//!      contreforts-connector-forgejo's own `build.rs`, which does the same
+//!      for its single declaration). On failure of either 2 or 3, `panic!`
+//!      naming every failure collected, not just the first, through the one
+//!      shared renderer `assemble::render_numbered_failures`.
 
 use std::env;
 use std::fs;
@@ -161,20 +168,40 @@ fn main() {
 
     let assembled = match assemble::run(&inputs) {
         Ok(assembled) => assembled,
-        Err(errors) => {
-            let rendered = errors
-                .iter()
-                .enumerate()
-                .map(|(i, e)| format!("  {}. {e}", i + 1))
-                .collect::<Vec<_>>()
-                .join("\n");
-            panic!(
-                "contreforts-product: the product graph could not be assembled -- {} \
-                 failure(s):\n{rendered}",
-                errors.len()
-            );
-        }
+        Err(errors) => panic!(
+            "{}",
+            assemble::render_numbered_failures("the product graph could not be assembled", &errors)
+        ),
     };
+
+    // contreforts/contreforts-config-api#41 (phase F item W5): the graph
+    // assembles -- but can it be turned into a form? W4's digest is TOTAL:
+    // an unrecognised SHACL construct becomes a named `DigestError`, never a
+    // silently missing field. Without this call that named error first
+    // surfaces when a human loads the config UI, in a running server, as a
+    // 500 -- "absence presenting as success", moved one layer out.
+    //
+    // Deliberately an ASSERTION and nothing more: the `Result` is looked at
+    // and then dropped. Nothing is written. W7's route digests
+    // `PRODUCT_GRAPH_TTL` at runtime, so nothing downstream consumes a
+    // build-produced digest, and a product whose `build.rs` omits this call
+    // still gets a working form -- it only loses the early failure. That is
+    // the price of `product/` belonging to the product developer rather than
+    // to contreforts, and it is the point: the moment this wrote a third
+    // file into OUT_DIR it would stop being optional (see `src/lib.rs`'s
+    // `the_build_writes_exactly_two_files_to_out_dir_and_no_digest_artifact`).
+    //
+    // Rendered through the same `render_numbered_failures` the assembly path
+    // above uses -- one renderer, so the two messages cannot drift.
+    if let Err(errors) = contreforts_declaration::form_schemas(&assembled.graph_turtle) {
+        panic!(
+            "{}",
+            assemble::render_numbered_failures(
+                "the product graph could not be digested into form schemas",
+                &errors
+            )
+        );
+    }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
 
