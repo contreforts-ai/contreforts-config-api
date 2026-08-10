@@ -75,6 +75,8 @@ const GROUPS_PER_KIND: &[(&str, usize)] = &[
     ("o365", 3),
     ("pennylane", 1),
     ("stalwart", 7),
+    // contreforts/contreforts-workspace#8: Mirror, Result bounds.
+    ("text-mirror", 2),
     ("visio", 3),
 ];
 

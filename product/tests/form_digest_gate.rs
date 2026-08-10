@@ -387,6 +387,16 @@ fn every_kinds_flattened_field_ids_equal_its_declared_sh_path_set() {
                 "customer",
             ],
         ),
+        // contreforts/contreforts-workspace#8.
+        (
+            "text-mirror",
+            &[
+                "label",
+                "mirrorRoot",
+                "maxDocuments",
+                "maxExcerptsPerDocument",
+            ],
+        ),
         // contreforts/contreforts-workspace#92 -- the row whose absence this test's own
         // coverage check now catches.
         (

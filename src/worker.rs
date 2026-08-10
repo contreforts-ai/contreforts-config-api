@@ -459,6 +459,7 @@ fn set_connector(
         // `ConnectorConfig` in the whole workspace -- the fan-out the epic feared for
         // `EntityKind` never materialised for this enum, measured: two files, two arms.
         ConnectorConfig::CisoAssistant(c) => cfg.set_ciso_assistant_connector(slug, c),
+        ConnectorConfig::TextMirror(c) => cfg.set_text_mirror_connector(slug, c),
     }
 }
 

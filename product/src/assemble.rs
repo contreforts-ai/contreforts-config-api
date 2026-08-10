@@ -410,7 +410,8 @@ fn check_graph_not_vacuously_empty(
 /// no `ContrefortsConnector` yet, so this crate cannot build one. That is exactly the
 /// distinction this list exists to make: declared and stored is not the same as constructible,
 /// and inferring one from the other is what makes a forgotten builder look deliberate.
-pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart", "visio", "ciso-assistant"];
+pub(crate) const DECLARATION_ONLY_KINDS: &[&str] =
+    &["stalwart", "visio", "ciso-assistant", "text-mirror"];
 
 /// Part 3's third completeness lint (contreforts/contreforts-config-api#9, narrowed by
 /// #11): closes the gap contreforts-core#16's own D15 rule 2 narrowing left open

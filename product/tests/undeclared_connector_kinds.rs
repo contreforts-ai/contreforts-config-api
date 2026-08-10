@@ -96,8 +96,8 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
     // contreforts/contreforts-kg#7, and this is the line that said so.
     assert_eq!(
         all_kinds.len(),
-        12,
-        "ConnectorConfig supports twelve connector kinds \
+        13,
+        "ConnectorConfig supports thirteen connector kinds \
          (contreforts-config's ALL_CONNECTOR_DESCRIPTORS); got: {all_kinds:?}"
     );
 

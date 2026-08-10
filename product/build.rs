@@ -142,6 +142,13 @@ const CONNECTORS: &[ConnectorWiring] = &[
         crate_name: "contreforts-connector-ciso-assistant",
         links_key: "CONTREFORTS_CONNECTOR_CISO_ASSISTANT",
     },
+    // contreforts/contreforts-workspace#8: the tenth contributor, and the last of phase G's
+    // held issues that this repository can land on its own.
+    ConnectorWiring {
+        feature: "text-mirror",
+        crate_name: "contreforts-connector-text-mirror",
+        links_key: "CONTREFORTS_CONNECTOR_TEXT_MIRROR",
+    },
 ];
 
 struct ConnectorWiring {
