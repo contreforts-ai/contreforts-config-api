@@ -30,7 +30,7 @@
 //!
 //! ## Gating
 //!
-//! Every test is gated on the function, `#[cfg(all(feature = ...))]` over all seven connector
+//! Every test is gated on the function, `#[cfg(all(feature = ...))]` over every connector
 //! features — the same gate `undeclared_connector_kinds.rs:69-77` and `declaration_gaps.rs:17-26`
 //! already use. A file-level `#![cfg(feature = "forgejo")]` (as in `end_to_end.rs:35`) cannot
 //! gate seven different features in one file. `contreforts-product` is `default = []`, so
@@ -52,20 +52,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use contreforts_config::{
     CaldavConnectorAuth, CaldavConnectorConfig, CompanyConfig, ConfigGraph, ConfigStore,
     ErpNextConnectorConfig, ForgejoConnectorConfig, GitlabConnectorConfig, O365ConnectorAuth,
-    O365ConnectorConfig, PennylaneConnectorConfig, StalwartConnectorConfig, all_connector_kinds,
+    O365ConnectorConfig, PennylaneConnectorConfig, StalwartConnectorConfig, VisioConnectorConfig,
+    all_connector_kinds,
 };
 use contreforts_core::namespaces::{self, CONFIG_GRAPH, CORE_NS};
 use contreforts_declaration::{ConnectorValidator, VariantRule, form_schemas};
 
-const ALL_SEVEN: [&str; 7] = [
-    "erpnext",
-    "pennylane",
-    "forgejo",
-    "gitlab",
-    "o365",
-    "caldav",
-    "stalwart",
-];
+/// Every contributor this build wired in, derived rather than restated -- the one literal list
+/// lives in `product/src/lib.rs`.
+///
+/// This was a 7-element literal, and it kept passing after visio became the eighth contributor
+/// because the loops below walk it rather than the graph: visio was simply never exercised by
+/// any of them (contreforts/contreforts-workspace#92, found while decoupling these counts).
+/// A silently shorter loop is the exact failure this file's own header warns about.
+fn all_kinds() -> Vec<&'static str> {
+    contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
+        .collect()
+}
 
 // ── Scaffolding ──────────────────────────────────────────────────────────────
 
@@ -214,6 +219,17 @@ fn full_patch(kind: &str) -> BTreeMap<String, Option<String>> {
             ("ollamaTimeoutSecs", "120"),
             ("customer", "cust-1"),
         ]),
+        // contreforts/contreforts-workspace#92. visio was the eighth contributor and none of
+        // these tests exercised it, because they walked a 7-element literal instead of the
+        // contributor list -- see `all_kinds`.
+        "visio" => patch(&[
+            ("label", "main"),
+            ("kuttBaseUrl", "https://kutt.example.com"),
+            ("kuttApiKey", "kutt-key"),
+            ("serviceApiKey", "svc-key"),
+            ("listenPort", "8080"),
+            ("customer", "cust-1"),
+        ]),
         other => panic!("no fixture for kind '{other}'"),
     }
 }
@@ -325,6 +341,19 @@ fn write_typed(cg: &ConfigGraph, company: &str, kind: &str) {
                 },
             )
             .expect("typed stalwart write"),
+        "visio" => cg
+            .set_visio_connector(
+                company,
+                &VisioConnectorConfig {
+                    label: "main".to_string(),
+                    listen_port: 8080,
+                    kutt_base_url: "https://kutt.example.com".to_string(),
+                    kutt_api_key: "kutt-key".to_string(),
+                    service_api_key: "svc-key".to_string(),
+                    customer: Some("cust-1".to_string()),
+                },
+            )
+            .expect("typed visio write"),
         other => panic!("no typed writer for kind '{other}'"),
     }
 }
@@ -344,7 +373,8 @@ fn write_typed(cg: &ConfigGraph, company: &str, kind: &str) {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn a_full_patch_round_trips_for_all_seven_kinds() {
@@ -354,7 +384,7 @@ fn a_full_patch_round_trips_for_all_seven_kinds() {
     let cg = ConfigGraph::with_validator(&store, validator.declarations(), &validator);
     let rules = variant_rules();
 
-    for kind in ALL_SEVEN {
+    for kind in all_kinds() {
         let sent = full_patch(kind);
         cg.set_declared_connector(
             "acme",
@@ -398,7 +428,8 @@ fn a_full_patch_round_trips_for_all_seven_kinds() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn a_generic_write_is_readable_by_every_typed_getter() {
@@ -408,7 +439,7 @@ fn a_generic_write_is_readable_by_every_typed_getter() {
     let cg = ConfigGraph::with_validator(&store, validator.declarations(), &validator);
     let rules = variant_rules();
 
-    for kind in ALL_SEVEN {
+    for kind in all_kinds() {
         cg.set_declared_connector(
             "acme",
             kind,
@@ -519,7 +550,8 @@ fn a_generic_write_is_readable_by_every_typed_getter() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn the_generic_writer_and_the_typed_setter_agree_for_all_seven_kinds() {
@@ -530,7 +562,7 @@ fn the_generic_writer_and_the_typed_setter_agree_for_all_seven_kinds() {
     let cg = ConfigGraph::with_validator(&store, validator.declarations(), &validator);
     let rules = variant_rules();
 
-    for kind in ALL_SEVEN {
+    for kind in all_kinds() {
         cg.set_declared_connector(
             "generic-co",
             kind,
@@ -598,7 +630,8 @@ fn the_generic_writer_and_the_typed_setter_agree_for_all_seven_kinds() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn every_field_the_typed_setters_write_is_declared_for_all_seven_kinds() {
@@ -609,7 +642,7 @@ fn every_field_the_typed_setters_write_is_declared_for_all_seven_kinds() {
     let cg = ConfigGraph::with_validator(&store, declarations, &validator);
 
     let mut written: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for kind in ALL_SEVEN {
+    for kind in all_kinds() {
         write_typed(&cg, "acme", kind);
         written.insert(
             kind,
@@ -719,7 +752,8 @@ fn every_field_the_typed_setters_write_is_declared_for_all_seven_kinds() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn re_saving_a_connector_keeps_its_target_kb_link_against_the_real_declarations() {
@@ -805,7 +839,8 @@ fn re_saving_a_connector_keeps_its_target_kb_link_against_the_real_declarations(
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn omitting_a_stored_secret_keeps_it_against_the_real_o365_declaration() {
@@ -898,7 +933,8 @@ fn omitting_a_stored_secret_keeps_it_against_the_real_o365_declaration() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn a_variant_switch_reconciles_against_the_real_declarations() {
@@ -999,7 +1035,7 @@ fn a_variant_switch_reconciles_against_the_real_declarations() {
     feature = "visio"
 ))]
 #[test]
-fn exactly_two_of_the_eight_kinds_declare_variants() {
+fn exactly_caldav_and_o365_declare_variants() {
     let rules = variant_rules();
     let with_variants: BTreeSet<&str> = rules
         .iter()
@@ -1016,8 +1052,8 @@ fn exactly_two_of_the_eight_kinds_declare_variants() {
     );
     assert_eq!(
         rules.len(),
-        8,
-        "the digest must cover all eight declared kinds: {:?}",
+        contreforts_product::CONTRIBUTORS.len(),
+        "the digest must cover every contributor: {:?}",
         rules.keys().collect::<Vec<_>>()
     );
 }
