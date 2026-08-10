@@ -103,6 +103,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::connector_values::routes())
         .merge(routes::mappings::routes())
         .merge(routes::vector_stores::routes())
+        // contreforts-config-api#25: the backing *schema* of a vector store,
+        // separate from the CRUD over its configuration above.
+        .merge(routes::vector_store_schema::routes())
         .merge(routes::knowledge_bases::routes())
         .merge(routes::agents::routes())
         .merge(routes::agent_defs::routes())

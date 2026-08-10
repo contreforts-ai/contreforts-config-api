@@ -61,7 +61,16 @@ async fn set(
         )));
     }
     state.service.set_connector(slug, config.clone()).await?;
-    Ok((StatusCode::OK, Json(config)))
+    // The echo is the caller's own request body, so it reaches this point
+    // without passing through the graph reader that elides a write-only field.
+    // `contreforts-config-api#25`: a vector store's `admin_url` would otherwise
+    // come straight back out of this route.
+    Ok((
+        StatusCode::OK,
+        Json(crate::routes::vector_stores::without_write_only_fields(
+            config,
+        )),
+    ))
 }
 
 async fn get_one(
