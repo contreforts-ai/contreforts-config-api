@@ -30,7 +30,7 @@
 //!
 //! `graph_version` is carried on this surface as the `ETag` **header** rather than in the body,
 //! because the body is `Vec<FormSchema>`/`FormSchema` verbatim and the acceptance criterion is
-//! that `/forms` returns "a JSON array of exactly 7 objects". The value-document surface, which
+//! that `/forms` returns "a JSON array of exactly 8 objects". The value-document surface, which
 //! has an envelope of its own, carries it as a body field; `tests/connector_values.rs` asserts
 //! the two agree. See the task report's design-decision section.
 
@@ -43,13 +43,13 @@ use serde_json::Value;
 
 use common::{DECLARED_FIELD_SETS, DECLARED_SECRET_FIELDS, request, request_with_headers};
 
-/// The seven kinds that contribute a declaration to this crate's compiled-in `PRODUCT_GRAPH_TTL`
+/// The eight kinds that contribute a declaration to this crate's compiled-in `PRODUCT_GRAPH_TTL`
 /// (`Cargo.toml`'s `contreforts-product` features). Deliberately a separate literal from
-/// [`DECLARED_FIELD_SETS`]'s keys: `seven_digested_schemas_are_served_one_per_declared_kind`
+/// [`DECLARED_FIELD_SETS`]'s keys: `eight_digested_schemas_are_served_one_per_declared_kind`
 /// checks the served kinds against this, and every other test then indexes the field/secret
 /// tables by name -- so a table that lost an entry is a missing-key panic, not a silently
 /// shorter loop.
-const ALL_SEVEN_KINDS: [&str; 7] = [
+const ALL_EIGHT_KINDS: [&str; 8] = [
     "forgejo",
     "stalwart",
     "gitlab",
@@ -57,6 +57,7 @@ const ALL_SEVEN_KINDS: [&str; 7] = [
     "o365",
     "erpnext",
     "pennylane",
+    "visio",
 ];
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -192,13 +193,13 @@ pub fn etag_value(headers: &axum::http::HeaderMap) -> String {
 /// this route on `validate()` -- or on anything that reduces the aggregate to one shape -- serves
 /// **one** schema here, not seven, and this assertion says so in those words.
 #[tokio::test]
-async fn seven_digested_schemas_are_served_one_per_declared_kind() {
+async fn eight_digested_schemas_are_served_one_per_declared_kind() {
     let h = common::harness();
 
     let schemas = all_forms(&h.router).await;
     let served: Vec<&str> = schemas.iter().filter_map(|s| s["kind"].as_str()).collect();
 
-    for kind in ALL_SEVEN_KINDS {
+    for kind in ALL_EIGHT_KINDS {
         assert!(
             served.contains(&kind),
             "connector kind '{kind}' has no digested form schema -- served kinds: {served:?}"
@@ -206,8 +207,8 @@ async fn seven_digested_schemas_are_served_one_per_declared_kind() {
     }
     assert_eq!(
         served.len(),
-        7,
-        "expected exactly 7 digested form schemas, one per declared connector kind, got {}: \
+        8,
+        "expected exactly 8 digested form schemas, one per declared connector kind, got {}: \
          {served:?}. A single schema here is the signature of building this route on \
          contreforts_declaration::validate() (the singular entry point, which folds the whole \
          aggregate product graph into ONE Declaration) instead of declarations() -- \
@@ -497,14 +498,16 @@ async fn exactly_the_declared_secret_fields_are_flagged_secret_and_rendered_as_s
 /// an empty array. Mirrors the raw route's own refusal
 /// (`tests/product_graph.rs::unknown_connector_kind_is_a_distinguishable_error_not_an_empty_success`).
 ///
-/// `visio` is deliberately one of the cases: it is a real connector kind with a retained
-/// hand-written webui form (contreforts/contreforts-workspace#92) and **no declaration**, so
-/// "the kind exists but has no form schema" must be distinguishable from "success, no fields".
+/// `visio` used to be the most interesting case here -- a real connector kind with a retained
+/// hand-written webui form and no declaration. contreforts/contreforts-workspace#92 declared it,
+/// so it moved to the positive assertions above and `matrix` now carries that role: a kind
+/// `ConnectorConfig` genuinely supports, with its own typed screen and no declaration, where
+/// "the kind exists but has no form schema" must stay distinguishable from "success, no fields".
 #[tokio::test]
 async fn a_kind_with_no_declared_form_is_a_404_naming_it_not_an_empty_success() {
     let h = common::harness();
 
-    for kind in ["visio", "matrix", "not_a_connector_at_all"] {
+    for kind in ["matrix", "smtp", "not_a_connector_at_all"] {
         let (status, body) = request(
             &h.router,
             Method::GET,

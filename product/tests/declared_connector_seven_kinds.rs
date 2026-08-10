@@ -981,9 +981,13 @@ fn a_variant_switch_reconciles_against_the_real_declarations() {
     assert!(o365_fields.contains("clientSecret"));
 }
 
-/// The five kinds with no `sh:xone` must be reported by the digest as having **no** variant
+/// The six kinds with no `sh:xone` must be reported by the digest as having **no** variant
 /// rules — which is what makes "reconciliation is a no-op for them" a fact about the
 /// declarations rather than an assumption in the writer.
+///
+/// contreforts/contreforts-workspace#92 added `visio` as the eighth contributor. It declares
+/// no `sh:xone` (it is a flat six-field config), so it joins the no-variant group and the
+/// expected total moves 7 -> 8.
 #[cfg(all(
     feature = "forgejo",
     feature = "stalwart",
@@ -991,10 +995,11 @@ fn a_variant_switch_reconciles_against_the_real_declarations() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
-fn exactly_two_of_the_seven_kinds_declare_variants() {
+fn exactly_two_of_the_eight_kinds_declare_variants() {
     let rules = variant_rules();
     let with_variants: BTreeSet<&str> = rules
         .iter()
@@ -1004,15 +1009,15 @@ fn exactly_two_of_the_seven_kinds_declare_variants() {
     assert_eq!(
         with_variants,
         BTreeSet::from(["caldav", "o365"]),
-        "exactly caldav and o365 declare an sh:xone today. erpnext, pennylane, forgejo, gitlab \
-         and stalwart declare none, so `set_declared_connector` receives an empty rule slice \
-         for them and reconciliation must be a no-op -- an implementation that required a \
-         non-empty slice would break five of the seven kinds."
+        "exactly caldav and o365 declare an sh:xone today. erpnext, pennylane, forgejo, gitlab, \
+         stalwart and visio declare none, so `set_declared_connector` receives an empty rule \
+         slice for them and reconciliation must be a no-op -- an implementation that required \
+         a non-empty slice would break six of the eight kinds."
     );
     assert_eq!(
         rules.len(),
-        7,
-        "the digest must cover all seven declared kinds: {:?}",
+        8,
+        "the digest must cover all eight declared kinds: {:?}",
         rules.keys().collect::<Vec<_>>()
     );
 }

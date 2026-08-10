@@ -57,7 +57,9 @@ contreforts-declaration = { path = "../contreforts-core/declaration" }
 # graph and builds the one server-side ConnectorValidator (src/validator.rs) that
 # worker.rs:152 uses for every connector write. `features = ["forgejo", "stalwart", "gitlab",
 # "caldav", "o365", "erpnext", "pennylane"]`, not this crate's `default = []`: those are the
-# only seven connector features that publish a declaration today (contreforts-connector-forgejo#9,
+# only eight connector features that publish a declaration today (visio joined with
+# contreforts/contreforts-workspace#92, which is what let the webui drop its last
+# hand-written connector form) (contreforts-connector-forgejo#9,
 # contreforts-connector-stalwart#16, contreforts-connector-gitlab#9, contreforts-connector-caldav#8,
 # contreforts-connector-o365#8 -- added by contreforts-config-api#21, C7 step 2 -- and
 # contreforts-connector-erpnext#7, contreforts-connector-pennylane#7, added by
@@ -74,7 +76,7 @@ contreforts-declaration = { path = "../contreforts-core/declaration" }
 # Leaving this at the crate's default (no features) would compile fine and look wired while
 # `PRODUCT_GRAPH_TTL` is empty and every write passes unvalidated -- see validator.rs's
 # hard-failure backstop for what catches that if it ever happens anyway.
-contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext", "pennylane"] }
+contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext", "pennylane", "visio"] }
 
 [[bin]]
 name = "contreforts-config-api"

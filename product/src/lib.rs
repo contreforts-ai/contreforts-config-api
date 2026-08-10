@@ -157,9 +157,16 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 ///
 /// `matrix`, `smtp` and `vector_store` have their own hand-written typed
 /// screens in the webui and are deliberately out of scope for the generated
-/// form. `visio` keeps its hand-written form as an interim bridge until it
-/// is declared (contreforts/contreforts-workspace#92) -- it is named here
-/// precisely so that bridge has something to key on.
+/// form.
+///
+/// `visio` was the fourth entry until contreforts/contreforts-workspace#92
+/// gave it a `declaration.ttl`. It is now digested like every other
+/// contributor, its form is generated, and the hand-written bridge form it
+/// was named here to key on is gone -- which is what closed phase F's
+/// acceptance criterion (contreforts/contreforts-workspace#60: no
+/// connector-name branching left in `contreforts-config-webui`). The
+/// prediction in the last paragraph below is exactly what happened: the
+/// recomputation test failed, and this list is one shorter for it.
 ///
 /// In `contreforts_config::all_connector_kinds()`'s order (that is,
 /// `ALL_CONNECTOR_DESCRIPTORS`'s), so a caller rendering it in a UI or a log
@@ -179,7 +186,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 /// the day an eighth connector lands a `declaration.ttl` this constant
 /// fails rather than quietly telling the webui to keep a bridge form for a
 /// connector that no longer needs one.
-pub const UNDECLARED_CONNECTOR_KINDS: &[&str] = &["matrix", "smtp", "vector_store", "visio"];
+pub const UNDECLARED_CONNECTOR_KINDS: &[&str] = &["matrix", "smtp", "vector_store"];
 
 #[cfg(test)]
 mod tests {

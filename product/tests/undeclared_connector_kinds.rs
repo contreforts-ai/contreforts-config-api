@@ -29,27 +29,32 @@
 //! and are out of scope for the generated form. `visio` keeps its hand-written form as an
 //! interim bridge until it is declared (contreforts/contreforts-workspace#92) -- it is in this
 //! list precisely so that bridge has something to key on.
+//!
+//! That happened: #92 landed visio's `declaration.ttl`, so the list is three, not four, and
+//! the bridge form is gone from `contreforts-config-webui`.
 
-/// The four, in `ALL_CONNECTOR_DESCRIPTORS` order.
+/// The three, in `ALL_CONNECTOR_DESCRIPTORS` order.
 ///
 /// Order is asserted, not just membership. The constant is documented as the kinds this
 /// product's graph does not declare, and a caller rendering it in a UI or a log gets a stable
 /// list only if the order is pinned; a `BTreeSet`-style "any order" assertion would let the
 /// value churn between edits with nothing noticing.
 ///
-/// `visio` is the entry that must be checked most carefully: it is the one expected to leave
-/// this list (contreforts/contreforts-workspace#92), so a mutation that drops it is exactly
-/// the shape of a real future edit.
+/// `visio` used to be the entry to check most carefully, as the one expected to leave this
+/// list. It left, in contreforts/contreforts-workspace#92. The three that remain are there for
+/// a different and more durable reason -- each has its own hand-written typed screen in the
+/// webui and is deliberately out of the generated form's scope -- so none of them is expected
+/// to go the same way without a decision first.
 ///
 /// Ungated: the constant is plain source in `src/lib.rs`, so it must hold for every feature
 /// combination, including this crate's `default = []`. It is a statement about
 /// `ConnectorConfig`'s kinds, not about what this build compiled in.
 #[test]
-fn undeclared_connector_kinds_is_exactly_the_four_in_declarator_order() {
+fn undeclared_connector_kinds_is_exactly_the_three_in_declarator_order() {
     assert_eq!(
         contreforts_product::UNDECLARED_CONNECTOR_KINDS,
-        &["matrix", "smtp", "vector_store", "visio"][..],
-        "UNDECLARED_CONNECTOR_KINDS must name the four connector kinds ConnectorConfig \
+        &["matrix", "smtp", "vector_store"][..],
+        "UNDECLARED_CONNECTOR_KINDS must name the three connector kinds ConnectorConfig \
          supports that no declaration.ttl covers, in ALL_CONNECTOR_DESCRIPTORS order"
     );
 }
@@ -62,7 +67,7 @@ fn undeclared_connector_kinds_is_exactly_the_four_in_declarator_order() {
 /// -- and compares. Neither side is a copy of the constant, so agreement is evidence rather
 /// than restatement.
 ///
-/// Gated on all seven connector features (`declaration_gaps.rs:18-26`'s gate verbatim): with
+/// Gated on all eight connector features (`declaration_gaps.rs:18-26`'s gate verbatim): with
 /// features off, `PRODUCT_GRAPH_TTL` is empty, the digested set is empty, and the difference
 /// would be all eleven kinds -- true, and completely uninformative. Run with
 /// `cargo test -p contreforts-product --all-features`.
@@ -73,10 +78,11 @@ fn undeclared_connector_kinds_is_exactly_the_four_in_declarator_order() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
-fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_seven() {
+fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_eight() {
     use std::collections::BTreeSet;
 
     let all_kinds: Vec<&'static str> = contreforts_config::all_connector_kinds()
@@ -86,7 +92,7 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_seven() 
 
     // Pinned so the subtraction below cannot go quietly right for the
     // wrong reason: if `ALL_CONNECTOR_DESCRIPTORS` grew a twelfth kind,
-    // 12 - 7 = 5 and the set comparison would fail with a confusing
+    // 12 - 8 = 4 and the set comparison would fail with a confusing
     // diff instead of this one line.
     assert_eq!(
         all_kinds.len(),
@@ -104,8 +110,8 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_seven() 
 
     assert_eq!(
         digested.len(),
-        7,
-        "seven connectors are wired into this product's graph and each must digest into \
+        8,
+        "eight contributors are wired into this product's graph and each must digest into \
          exactly one form schema; got: {digested:?}"
     );
 

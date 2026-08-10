@@ -44,6 +44,16 @@ o365 = ["dep:contreforts-connector-o365"]
 # registry.
 erpnext = ["dep:contreforts-connector-erpnext"]
 pennylane = ["dep:contreforts-connector-pennylane"]
+# contreforts/contreforts-workspace#92, closing phase F: visio is the eighth
+# contributor and the second DECLARATION-ONLY one (see `DECLARATION_ONLY_KINDS`
+# in src/assemble.rs). Like stalwart it does not implement
+# `ContrefortsConnector` -- it is an HTTP service, not a puller -- so it can
+# never be built through `registry::build`. Its stored configuration is
+# validated against its declaration and its form is generated from it, which
+# is the whole point: while visio had no declaration, `ConfigForm.svelte` had
+# to keep a hand-written form for it, and #60's acceptance criterion ("no
+# connector-name branching in the web UI") could not be met.
+visio = ["dep:contreforts-visio-generator"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -70,6 +80,12 @@ contreforts-connector-o365 = { path = "../../contreforts-connector-o365", option
 # DEP_<LINKS>_TTL_PATH propagation reason.
 contreforts-connector-erpnext = { path = "../../contreforts-connector-erpnext", optional = true }
 contreforts-connector-pennylane = { path = "../../contreforts-connector-pennylane", optional = true }
+# contreforts/contreforts-workspace#92: same shape as every connector above --
+# an ordinary optional dependency, not [build-dependencies], for the identical
+# DEP_<LINKS>_TTL_PATH propagation reason. Note this crate is a *service*, not
+# a connector crate; it was given a library target solely to be able to carry
+# `links` (see its src/lib.rs).
+contreforts-visio-generator = { path = "../../contreforts-visio-generator", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,

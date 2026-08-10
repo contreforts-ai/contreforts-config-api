@@ -126,6 +126,15 @@ const CONNECTORS: &[ConnectorWiring] = &[
         crate_name: "contreforts-connector-pennylane",
         links_key: "CONTREFORTS_CONNECTOR_PENNYLANE",
     },
+    // contreforts/contreforts-workspace#92: the eighth contributor, and the
+    // one that closes phase F. Declaration-only like stalwart -- the crate is
+    // the visio HTTP service, given a library target only so it can carry a
+    // `links` key. Same wiring shape as every entry above.
+    ConnectorWiring {
+        feature: "visio",
+        crate_name: "contreforts-visio-generator",
+        links_key: "CONTREFORTS_VISIO_GENERATOR",
+    },
 ];
 
 struct ConnectorWiring {

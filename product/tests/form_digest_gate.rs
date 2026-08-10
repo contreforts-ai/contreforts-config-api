@@ -227,13 +227,18 @@ fn build_rs_calls_the_digest_and_renders_both_failure_paths_through_one_helper()
 // Gated on all seven connector features, matching declaration_gaps.rs:18-26.
 // ─────────────────────────────────────────────────────────────────────────
 
-/// Exactly **seven** form schemas, one per connector -- not eleven.
+/// Exactly **eight** form schemas, one per contributor -- not twelve.
 ///
-/// The number matters and is not the obvious one. `PRODUCT_GRAPH_TTL` carries eleven
+/// The number matters and is not the obvious one. `PRODUCT_GRAPH_TTL` carries twelve
 /// `sh:NodeShape` subjects; four of them are caldav's and o365's `sh:xone` alternative shapes,
 /// which carry no `sh:targetClass` and are not connectors. A digest that selected node shapes
 /// rather than `sh:targetClass` carriers would hand the config UI four phantom connectors with
 /// no kind -- and would report success doing it.
+///
+/// `visio` is the eighth (contreforts/contreforts-workspace#92). Its presence here is the
+/// acceptance criterion of that issue and of phase F: while it was absent,
+/// `contreforts-config-webui` had to keep a hand-written visio form, and #60's "no
+/// connector-name branching in the web UI" could not be met.
 #[cfg(all(
     feature = "forgejo",
     feature = "stalwart",
@@ -241,14 +246,15 @@ fn build_rs_calls_the_digest_and_renders_both_failure_paths_through_one_helper()
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
-fn the_product_graph_digests_into_exactly_the_seven_wired_connectors() {
+fn the_product_graph_digests_into_exactly_the_eight_wired_connectors() {
     let schemas = contreforts_declaration::form_schemas(contreforts_product::PRODUCT_GRAPH_TTL)
         .unwrap_or_else(|errors| {
             panic!(
-                "PRODUCT_GRAPH_TTL is assembled from seven already-validated declaration.ttl \
+                "PRODUCT_GRAPH_TTL is assembled from eight already-validated declaration.ttl \
                  files and must digest into a renderable form; got {} failure(s): {errors:?}",
                 errors.len()
             )
@@ -266,6 +272,7 @@ fn the_product_graph_digests_into_exactly_the_seven_wired_connectors() {
             "o365",
             "pennylane",
             "stalwart",
+            "visio",
         ]),
         "the digest must yield one schema per wired connector kind"
     );
@@ -275,9 +282,9 @@ fn the_product_graph_digests_into_exactly_the_seven_wired_connectors() {
     // emitted the same kind twice.
     assert_eq!(
         schemas.len(),
-        7,
-        "expected exactly 7 schemas -- one per connector, NOT one per sh:NodeShape subject \
-         (there are 11 of those; caldav's and o365's four sh:xone alternatives carry no \
+        8,
+        "expected exactly 8 schemas -- one per contributor, NOT one per sh:NodeShape subject \
+         (there are 12 of those; caldav's and o365's four sh:xone alternatives carry no \
          sh:targetClass and are not connectors); got kinds: {:?}",
         schemas.iter().map(|s| &s.kind).collect::<Vec<_>>()
     );

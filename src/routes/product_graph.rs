@@ -500,7 +500,7 @@ unmapped:GeneralGroup a sh:PropertyGroup ;
 
     /// The digest walks **every** connector shape in the aggregate graph.
     ///
-    /// This is the unit-level twin of `tests/product_graph_forms.rs`'s exactly-7 assertion, and
+    /// This is the unit-level twin of `tests/product_graph_forms.rs`'s exactly-8 assertion, and
     /// the check that W7 has not inherited contreforts-config-api#37: that issue's title
     /// over-claims `declarations()`, but its own pinned test calls
     /// `contreforts_declaration::validate` -- the *singular* entry point, which folds the whole
@@ -512,8 +512,8 @@ unmapped:GeneralGroup a sh:PropertyGroup ;
         let kinds: Vec<&str> = schemas.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(
             schemas.len(),
-            7,
-            "expected 7 form schemas, one per declared connector kind, got {}: {kinds:?}. 1 here \
+            8,
+            "expected 8 form schemas, one per declared connector kind, got {}: {kinds:?}. 1 here \
              means the digest was fed contreforts_declaration::validate()'s single aggregated \
              Declaration instead of declarations()' one-per-kind list",
             schemas.len()

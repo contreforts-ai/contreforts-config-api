@@ -89,7 +89,29 @@ pub struct Contributor {
     pub config_fields: Vec<(String, String)>,
 }
 
+/// Contributors whose crate name does not carry the `contreforts-connector-`
+/// prefix, and what kind they are.
+///
+/// A **statement**, not an inference, for the same reason `DECLARATION_ONLY_KINDS`
+/// is one: the alternative is teaching `kind_from_crate_name` a second pattern
+/// (`contreforts-<kind>-generator`, say), and a pattern silently produces a *wrong*
+/// kind for the next crate that nearly matches it, where a missing table entry
+/// produces a loud one. The kind on the right is the string
+/// `contreforts-config`'s own descriptor uses -- it is what addresses the connector
+/// on `/connector-values/{kind}`, so getting it wrong is not a naming preference.
+///
+/// contreforts/contreforts-workspace#92: `contreforts-visio-generator` is the first
+/// entry. It is a service crate that happens to publish a declaration, not a
+/// connector crate, so it never had the prefix to strip.
+const KIND_BY_CRATE_NAME: &[(&str, &str)] = &[("contreforts-visio-generator", "visio")];
+
 fn kind_from_crate_name(crate_name: &str) -> String {
+    if let Some((_, kind)) = KIND_BY_CRATE_NAME
+        .iter()
+        .find(|(name, _)| *name == crate_name)
+    {
+        return (*kind).to_string();
+    }
     crate_name
         .strip_prefix("contreforts-connector-")
         .unwrap_or(crate_name)
@@ -373,7 +395,17 @@ fn check_graph_not_vacuously_empty(
 /// `ContrefortsConnector` at all, and depends on `contreforts-kg`, so this crate
 /// could not construct one even if the trait existed. `forgejo`, the only other
 /// connector with a declaration, is constructible and does not belong here.
-pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart"];
+///
+/// `"visio"` is the second (contreforts/contreforts-workspace#92), and it is
+/// declaration-only for a stronger reason than stalwart's: it is not a connector at
+/// all. `contreforts-visio-generator` is an HTTP service that mints Element Call
+/// meeting URLs; it pulls nothing and produces no documents, so there is no
+/// `ContrefortsConnector` for it to implement and never will be. It contributes a
+/// declaration purely so its *configuration* has a generated form instead of a
+/// hand-written one -- which is what let the last connector-name branch leave
+/// `contreforts-config-webui` and closed phase F's acceptance criterion
+/// (contreforts/contreforts-workspace#60).
+pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart", "visio"];
 
 /// Part 3's third completeness lint (contreforts/contreforts-config-api#9, narrowed by
 /// #11): closes the gap contreforts-core#16's own D15 rule 2 narrowing left open
