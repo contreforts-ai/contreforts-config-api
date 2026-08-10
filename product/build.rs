@@ -135,6 +135,13 @@ const CONNECTORS: &[ConnectorWiring] = &[
         crate_name: "contreforts-visio-generator",
         links_key: "CONTREFORTS_VISIO_GENERATOR",
     },
+    // contreforts/contreforts-workspace#3: the ninth contributor, and phase G's first held
+    // issue landing as a declaration instead of as ten variants in contreforts-core.
+    ConnectorWiring {
+        feature: "ciso-assistant",
+        crate_name: "contreforts-connector-ciso-assistant",
+        links_key: "CONTREFORTS_CONNECTOR_CISO_ASSISTANT",
+    },
 ];
 
 struct ConnectorWiring {
@@ -147,7 +154,21 @@ fn main() {
     let inputs: Vec<FeatureInput> = CONNECTORS
         .iter()
         .map(|wiring| {
-            let feature_env = format!("CARGO_FEATURE_{}", wiring.feature.to_uppercase());
+            // Cargo uppercases the feature name AND replaces `-` with `_` when it exports
+            // `CARGO_FEATURE_*`. Uppercasing alone sufficed while every feature here was a
+            // single word; the first hyphenated one (`ciso-assistant`,
+            // contreforts/contreforts-workspace#3) looked for `CARGO_FEATURE_CISO-ASSISTANT`,
+            // which cargo never sets.
+            //
+            // The silence is the part worth fixing ahead of the connector that exposed it: the
+            // "enabled but contributed nothing" completeness lint below cannot catch this,
+            // because that lint reads the same `enabled` flag this line computes. A feature
+            // that is on but reads as off contributes nothing AND reports nothing -- the graph
+            // simply assembles from one fewer contributor and says so cheerfully.
+            let feature_env = format!(
+                "CARGO_FEATURE_{}",
+                wiring.feature.to_uppercase().replace('-', "_")
+            );
             let enabled = env::var_os(&feature_env).is_some();
 
             let ttl_path_env = format!("DEP_{}_TTL_PATH", wiring.links_key);

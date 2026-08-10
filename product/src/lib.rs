@@ -216,7 +216,8 @@ mod tests {
         feature = "o365",
         feature = "erpnext",
         feature = "pennylane",
-        feature = "visio"
+        feature = "visio",
+        feature = "ciso-assistant"
     ))]
     #[test]
     fn contributor_kinds_are_exactly_these() {
@@ -226,6 +227,7 @@ mod tests {
             kinds,
             [
                 "caldav",
+                "ciso-assistant",
                 "erpnext",
                 "forgejo",
                 "gitlab",

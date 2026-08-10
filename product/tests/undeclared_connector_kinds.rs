@@ -90,14 +90,14 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
         .map(|(kind, _type_name)| kind)
         .collect();
 
-    // Pinned so the subtraction below cannot go quietly right for the
-    // wrong reason: if `ALL_CONNECTOR_DESCRIPTORS` grew a twelfth kind,
-    // 12 - 8 = 4 and the set comparison would fail with a confusing
-    // diff instead of this one line.
+    // Pinned so the subtraction below cannot go quietly right for the wrong reason: if
+    // `ALL_CONNECTOR_DESCRIPTORS` grew a thirteenth kind, 13 - 9 = 4 and the set comparison
+    // would fail with a confusing diff instead of this one line. It grew to twelve with
+    // contreforts/contreforts-kg#7, and this is the line that said so.
     assert_eq!(
         all_kinds.len(),
-        11,
-        "ConnectorConfig supports eleven connector kinds \
+        12,
+        "ConnectorConfig supports twelve connector kinds \
          (contreforts-config's ALL_CONNECTOR_DESCRIPTORS); got: {all_kinds:?}"
     );
 
@@ -155,4 +155,29 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
         "the declared and undeclared halves must partition the eleven supported kinds \
          exactly: {digested:?} + {computed:?}"
     );
+}
+
+/// A hyphenated Cargo feature name must resolve to the env var cargo actually sets.
+///
+/// `build.rs` derives `CARGO_FEATURE_<NAME>` from a `ConnectorWiring.feature`. Cargo uppercases
+/// **and** replaces `-` with `_`; deriving with `to_uppercase()` alone worked only because every
+/// feature happened to be a single word. The first hyphenated one read as *disabled* however it
+/// was built.
+///
+/// That failure cannot be caught downstream: `assemble`'s "enabled but contributed nothing" lint
+/// reads the same flag, so a feature that is on but reads as off contributes nothing and reports
+/// nothing. Measured while wiring contreforts/contreforts-workspace#3 — the graph assembled from
+/// eight contributors instead of nine and said so without complaint.
+///
+/// Asserted as the transformation rather than against a live connector, so it keeps holding when
+/// the hyphenated connector that exposed it is not in the build.
+#[test]
+fn a_hyphenated_feature_name_maps_to_the_env_var_cargo_sets() {
+    let derived =
+        |feature: &str| format!("CARGO_FEATURE_{}", feature.to_uppercase().replace('-', "_"));
+
+    assert_eq!(derived("ciso-assistant"), "CARGO_FEATURE_CISO_ASSISTANT");
+    assert_eq!(derived("text-mirror"), "CARGO_FEATURE_TEXT_MIRROR");
+    // and the single-word case, which was never wrong, still is not
+    assert_eq!(derived("forgejo"), "CARGO_FEATURE_FORGEJO");
 }

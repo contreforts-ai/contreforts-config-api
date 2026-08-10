@@ -54,6 +54,13 @@ pennylane = ["dep:contreforts-connector-pennylane"]
 # to keep a hand-written form for it, and #60's acceptance criterion ("no
 # connector-name branching in the web UI") could not be met.
 visio = ["dep:contreforts-visio-generator"]
+# contreforts/contreforts-workspace#3 + contreforts/contreforts-kg#7, landing together and
+# necessarily so: the declaration alone renders a form for a connector `contreforts-config`
+# cannot store. Measured with the declaration wired and the descriptor absent --
+# `GET /product-graph/forms/ciso-assistant` answered 200 while
+# `PUT /connector-values/ciso-assistant/main` answered `400 unknown connector kind`. A form for
+# something unsavable is worse than no form, so the two changes are one change.
+ciso-assistant = ["dep:contreforts-connector-ciso-assistant"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -86,6 +93,7 @@ contreforts-connector-pennylane = { path = "../../contreforts-connector-pennylan
 # a connector crate; it was given a library target solely to be able to carry
 # `links` (see its src/lib.rs).
 contreforts-visio-generator = { path = "../../contreforts-visio-generator", optional = true }
+contreforts-connector-ciso-assistant = { path = "../../contreforts-connector-ciso-assistant", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,
