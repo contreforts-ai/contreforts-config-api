@@ -455,6 +455,10 @@ fn set_connector(
         ConnectorConfig::VectorStore(c) => cfg.set_vector_store_connector(slug, c),
         ConnectorConfig::Stalwart(c) => cfg.set_stalwart_connector(slug, c),
         ConnectorConfig::Visio(c) => cfg.set_visio_connector(slug, c),
+        // contreforts/contreforts-kg#7. One of only two exhaustive matches on
+        // `ConnectorConfig` in the whole workspace -- the fan-out the epic feared for
+        // `EntityKind` never materialised for this enum, measured: two files, two arms.
+        ConnectorConfig::CisoAssistant(c) => cfg.set_ciso_assistant_connector(slug, c),
     }
 }
 

@@ -76,7 +76,7 @@ contreforts-declaration = { path = "../contreforts-core/declaration" }
 # Leaving this at the crate's default (no features) would compile fine and look wired while
 # `PRODUCT_GRAPH_TTL` is empty and every write passes unvalidated -- see validator.rs's
 # hard-failure backstop for what catches that if it ever happens anyway.
-contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext", "pennylane", "visio"] }
+contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext", "pennylane", "visio", "ciso-assistant"] }
 
 [[bin]]
 name = "contreforts-config-api"

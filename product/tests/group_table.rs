@@ -67,6 +67,8 @@ fn expected_total_groups() -> usize {
 /// One row per contributor. A new connector adds its row here; that is the test doing its job.
 const GROUPS_PER_KIND: &[(&str, usize)] = &[
     ("caldav", 3),
+    // contreforts/contreforts-workspace#3: Connection.
+    ("ciso-assistant", 1),
     ("erpnext", 1),
     ("forgejo", 1),
     ("gitlab", 1),

@@ -405,7 +405,12 @@ fn check_graph_not_vacuously_empty(
 /// hand-written one -- which is what let the last connector-name branch leave
 /// `contreforts-config-webui` and closed phase F's acceptance criterion
 /// (contreforts/contreforts-workspace#60).
-pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart", "visio"];
+/// `"ciso-assistant"` is the third (contreforts/contreforts-workspace#3). Its configuration IS
+/// storable — contreforts/contreforts-kg#7 gave it a `ConnectorDescriptor` — but it implements
+/// no `ContrefortsConnector` yet, so this crate cannot build one. That is exactly the
+/// distinction this list exists to make: declared and stored is not the same as constructible,
+/// and inferring one from the other is what makes a forgotten builder look deliberate.
+pub(crate) const DECLARATION_ONLY_KINDS: &[&str] = &["stalwart", "visio", "ciso-assistant"];
 
 /// Part 3's third completeness lint (contreforts/contreforts-config-api#9, narrowed by
 /// #11): closes the gap contreforts-core#16's own D15 rule 2 narrowing left open

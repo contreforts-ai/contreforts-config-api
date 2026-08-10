@@ -90,14 +90,14 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
         .map(|(kind, _type_name)| kind)
         .collect();
 
-    // Pinned so the subtraction below cannot go quietly right for the
-    // wrong reason: if `ALL_CONNECTOR_DESCRIPTORS` grew a twelfth kind,
-    // 12 - 8 = 4 and the set comparison would fail with a confusing
-    // diff instead of this one line.
+    // Pinned so the subtraction below cannot go quietly right for the wrong reason: if
+    // `ALL_CONNECTOR_DESCRIPTORS` grew a thirteenth kind, 13 - 9 = 4 and the set comparison
+    // would fail with a confusing diff instead of this one line. It grew to twelve with
+    // contreforts/contreforts-kg#7, and this is the line that said so.
     assert_eq!(
         all_kinds.len(),
-        11,
-        "ConnectorConfig supports eleven connector kinds \
+        12,
+        "ConnectorConfig supports twelve connector kinds \
          (contreforts-config's ALL_CONNECTOR_DESCRIPTORS); got: {all_kinds:?}"
     );
 

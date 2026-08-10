@@ -349,6 +349,9 @@ fn every_kinds_flattened_field_ids_equal_its_declared_sh_path_set() {
                 "token",
             ],
         ),
+        // contreforts/contreforts-workspace#3, confirmed against a live
+        // GET /product-graph/forms/ciso-assistant.
+        ("ciso-assistant", &["label", "instanceUrl", "token"]),
         (
             "o365",
             &[

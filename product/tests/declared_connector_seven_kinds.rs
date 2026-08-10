@@ -50,10 +50,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use contreforts_config::{
-    CaldavConnectorAuth, CaldavConnectorConfig, CompanyConfig, ConfigGraph, ConfigStore,
-    ErpNextConnectorConfig, ForgejoConnectorConfig, GitlabConnectorConfig, O365ConnectorAuth,
-    O365ConnectorConfig, PennylaneConnectorConfig, StalwartConnectorConfig, VisioConnectorConfig,
-    all_connector_kinds,
+    CaldavConnectorAuth, CaldavConnectorConfig, CisoAssistantConnectorConfig, CompanyConfig,
+    ConfigGraph, ConfigStore, ErpNextConnectorConfig, ForgejoConnectorConfig,
+    GitlabConnectorConfig, O365ConnectorAuth, O365ConnectorConfig, PennylaneConnectorConfig,
+    StalwartConnectorConfig, VisioConnectorConfig, all_connector_kinds,
 };
 use contreforts_core::namespaces::{self, CONFIG_GRAPH, CORE_NS};
 use contreforts_declaration::{ConnectorValidator, VariantRule, form_schemas};
@@ -230,6 +230,13 @@ fn full_patch(kind: &str) -> BTreeMap<String, Option<String>> {
             ("listenPort", "8080"),
             ("customer", "cust-1"),
         ]),
+        // contreforts/contreforts-workspace#3 + contreforts/contreforts-kg#7. Covered like any
+        // other kind, not excluded: it has a typed setter, so nothing about it is special here.
+        "ciso-assistant" => patch(&[
+            ("label", "main"),
+            ("instanceUrl", "https://ciso.example.com"),
+            ("token", "ciso-pat"),
+        ]),
         other => panic!("no fixture for kind '{other}'"),
     }
 }
@@ -354,6 +361,16 @@ fn write_typed(cg: &ConfigGraph, company: &str, kind: &str) {
                 },
             )
             .expect("typed visio write"),
+        "ciso-assistant" => cg
+            .set_ciso_assistant_connector(
+                company,
+                &CisoAssistantConnectorConfig {
+                    label: "main".to_string(),
+                    url: "https://ciso.example.com".to_string(),
+                    token: "ciso-pat".to_string(),
+                },
+            )
+            .expect("typed ciso-assistant write"),
         other => panic!("no typed writer for kind '{other}'"),
     }
 }

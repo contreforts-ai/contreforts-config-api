@@ -135,6 +135,13 @@ const CONNECTORS: &[ConnectorWiring] = &[
         crate_name: "contreforts-visio-generator",
         links_key: "CONTREFORTS_VISIO_GENERATOR",
     },
+    // contreforts/contreforts-workspace#3: the ninth contributor, and phase G's first held
+    // issue landing as a declaration instead of as ten variants in contreforts-core.
+    ConnectorWiring {
+        feature: "ciso-assistant",
+        crate_name: "contreforts-connector-ciso-assistant",
+        links_key: "CONTREFORTS_CONNECTOR_CISO_ASSISTANT",
+    },
 ];
 
 struct ConnectorWiring {
