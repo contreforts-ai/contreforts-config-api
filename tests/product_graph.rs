@@ -41,23 +41,19 @@ use common::request;
 
 /// Every connector kind that contributes a declaration to the real, compiled-in
 /// `PRODUCT_GRAPH_TTL` in this crate's own build (`Cargo.toml`'s `contreforts-product`
-/// dependency: `features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext",
-/// "pennylane", "visio"]`) -- eight kinds, confirmed against `contreforts_product::CONTRIBUTORS`
-/// and `product/src/lib.rs`'s own tests, not assumed.
+/// Every kind that contributes a declaration to this crate's compiled-in `PRODUCT_GRAPH_TTL`,
+/// read off the build's own manifest rather than restated.
 ///
-/// `visio` is the eighth (contreforts/contreforts-workspace#92). It is not a connector in the
-/// pulling sense -- it is an HTTP service -- but it contributes a declaration on exactly the
-/// same terms, which is what let the config UI stop hand-writing its form.
-const ALL_EIGHT_KINDS: [&str; 8] = [
-    "forgejo",
-    "stalwart",
-    "gitlab",
-    "caldav",
-    "o365",
-    "erpnext",
-    "pennylane",
-    "visio",
-];
+/// The literal list lives in exactly one place tree-wide --
+/// `product/src/lib.rs`'s `contributor_kinds_are_exactly_these` -- so adding a connector edits
+/// one line instead of ten files. That was measured: contreforts/contreforts-workspace#92 spent
+/// more lines moving `7` to `8` across this crate's tests than on the wiring being tested.
+fn all_kinds() -> Vec<&'static str> {
+    contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
+        .collect()
+}
 
 fn properties_of(connector: &Value) -> &Vec<Value> {
     connector["properties"]
@@ -103,7 +99,7 @@ async fn product_graph_connectors_route_serves_the_real_product_graph() {
 }
 
 /// "All seven kinds present, by name, not by count" -- contreforts-config-api#27's own
-/// Required Tests section: a route that returned 8 anonymous or malformed entries would
+/// Required Tests section: a route that returned the right count of anonymous or malformed entries would
 /// pass a bare `len() == 7` check while still being useless; this names every one, the same
 /// way contreforts-config-api#6's `NoSuchKind` refuses to collapse distinguishable failures
 /// into one.
@@ -123,7 +119,7 @@ async fn all_seven_connector_kinds_are_present_by_name() {
     let served = body.as_array().cloned().unwrap_or_default();
     let served_kinds: Vec<&str> = served.iter().filter_map(|c| c["kind"].as_str()).collect();
 
-    for kind in ALL_EIGHT_KINDS {
+    for kind in all_kinds() {
         assert!(
             served_kinds.contains(&kind),
             "connector kind '{kind}' is missing from the served product graph -- got kinds: \
@@ -132,8 +128,8 @@ async fn all_seven_connector_kinds_are_present_by_name() {
     }
     assert_eq!(
         served_kinds.len(),
-        8,
-        "expected exactly the 8 contributing connector kinds, got {}: {served_kinds:?}",
+        contreforts_product::CONTRIBUTORS.len(),
+        "expected exactly this build's contributing connector kinds, got {}: {served_kinds:?}",
         served_kinds.len()
     );
 }

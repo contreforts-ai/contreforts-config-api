@@ -67,7 +67,7 @@ fn undeclared_connector_kinds_is_exactly_the_three_in_declarator_order() {
 /// -- and compares. Neither side is a copy of the constant, so agreement is evidence rather
 /// than restatement.
 ///
-/// Gated on all eight connector features (`declaration_gaps.rs:18-26`'s gate verbatim): with
+/// Gated on every connector feature (`declaration_gaps.rs:18-26`'s gate verbatim): with
 /// features off, `PRODUCT_GRAPH_TTL` is empty, the digested set is empty, and the difference
 /// would be all eleven kinds -- true, and completely uninformative. Run with
 /// `cargo test -p contreforts-product --all-features`.
@@ -82,7 +82,7 @@ fn undeclared_connector_kinds_is_exactly_the_three_in_declarator_order() {
     feature = "visio"
 ))]
 #[test]
-fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_eight() {
+fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
     use std::collections::BTreeSet;
 
     let all_kinds: Vec<&'static str> = contreforts_config::all_connector_kinds()
@@ -110,9 +110,8 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_eight() 
 
     assert_eq!(
         digested.len(),
-        8,
-        "eight contributors are wired into this product's graph and each must digest into \
-         exactly one form schema; got: {digested:?}"
+        contreforts_product::CONTRIBUTORS.len(),
+        "every wired contributor must digest into exactly one form schema; got: {digested:?}"
     );
 
     // Every digested kind must be one ConnectorConfig actually

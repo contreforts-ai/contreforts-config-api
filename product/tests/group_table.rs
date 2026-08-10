@@ -6,13 +6,14 @@
 //! existing cross-connector test already lives (see `tests/declaration_gaps.rs`).
 //!
 //! The single most important discipline in this file, same as PR 1's: assert on group IRIs,
-//! never on labels. Only 12 distinct label strings cover the 20 real sh:PropertyGroup subjects
+//! never on labels. Far fewer distinct label strings cover the real sh:PropertyGroup subjects
 //! tree-wide ("Connection" alone appears 6 times: caldav, erpnext, forgejo, gitlab, o365,
 //! pennylane all name their first group "Connection") -- a label-keyed set would silently
-//! under-count 20 as 12 while reporting green.
+//! collapse them and under-count while reporting green. The expected total is summed from
+//! `GROUPS_PER_KIND` rather than written out, so it stays right when a connector is added.
 //!
 //! Gated on every connector feature this crate enables (`forgejo`, `stalwart`, `gitlab`,
-//! `caldav`, `o365`, `erpnext`, `pennylane`), matching `declaration_gaps.rs:18-26` exactly --
+//! `caldav`, `o365`, `erpnext`, `pennylane`, `visio`), matching `declaration_gaps.rs` --
 //! run with `cargo test -p contreforts-product --all-features`.
 
 #![cfg(all(
@@ -36,19 +37,12 @@ use contreforts_declaration::{Declaration, declarations};
 /// because that helper is a private `fn` in the parent crate's binary/lib, not part of this
 /// crate's own public surface, and `product/` is a separate crate in this workspace.
 fn kind_of(declaration: &Declaration) -> &'static str {
-    // Eight since contreforts/contreforts-workspace#92 added visio, which closed phase F.
-    const KNOWN_KINDS: [&str; 8] = [
-        "caldav",
-        "erpnext",
-        "forgejo",
-        "gitlab",
-        "o365",
-        "pennylane",
-        "stalwart",
-        "visio",
-    ];
-    KNOWN_KINDS
-        .into_iter()
+    // Derived from this build's own CONTRIBUTORS, not restated. The literal list lives in
+    // exactly one place -- `product/src/lib.rs`'s `contributor_kinds_are_exactly_these` --
+    // so adding a connector edits one line, not ten files.
+    contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
         .find(|kind| {
             declaration
                 .target_class
@@ -56,17 +50,36 @@ fn kind_of(declaration: &Declaration) -> &'static str {
         })
         .unwrap_or_else(|| {
             panic!(
-                "declaration target_class {} did not match any of the 8 known connector \
-                 kinds -- PRODUCT_GRAPH_TTL should only ever assemble these eight",
+                "declaration target_class {} matched no kind in CONTRIBUTORS -- \
+                 PRODUCT_GRAPH_TTL only ever assembles this build's own contributors",
                 declaration.target_class
             )
         })
 }
 
-fn all_eight_declarations() -> Vec<Declaration> {
+/// The per-kind group counts, summed. The per-kind rows stay literal -- each is a fact about
+/// one connector's own declaration.ttl, exactly the kind of expectation that must not be
+/// re-derived -- but their *total* is arithmetic and is computed rather than restated.
+fn expected_total_groups() -> usize {
+    GROUPS_PER_KIND.iter().map(|(_, n)| n).sum()
+}
+
+/// One row per contributor. A new connector adds its row here; that is the test doing its job.
+const GROUPS_PER_KIND: &[(&str, usize)] = &[
+    ("caldav", 3),
+    ("erpnext", 1),
+    ("forgejo", 1),
+    ("gitlab", 1),
+    ("o365", 3),
+    ("pennylane", 1),
+    ("stalwart", 7),
+    ("visio", 3),
+];
+
+fn all_declarations() -> Vec<Declaration> {
     declarations(contreforts_product::PRODUCT_GRAPH_TTL).unwrap_or_else(|violations| {
         panic!(
-            "PRODUCT_GRAPH_TTL is assembled from 8 already-individually-validated \
+            "PRODUCT_GRAPH_TTL is assembled from already-individually-validated \
              declaration.ttl files (assemble.rs) and must validate clean as a whole; got: \
              {violations}"
         )
@@ -74,13 +87,12 @@ fn all_eight_declarations() -> Vec<Declaration> {
 }
 
 #[test]
-fn eight_declarations_twenty_distinct_group_iris() {
-    let declarations = all_eight_declarations();
+fn every_declarations_groups_are_distinct_by_iri() {
+    let declarations = all_declarations();
     assert_eq!(
         declarations.len(),
-        8,
-        "declarations(PRODUCT_GRAPH_TTL) must return exactly 8 Declarations, one per \
-         enabled connector feature; got {}",
+        contreforts_product::CONTRIBUTORS.len(),
+        "declarations(PRODUCT_GRAPH_TTL) must return one Declaration per contributor; got {}",
         declarations.len()
     );
 
@@ -94,10 +106,9 @@ fn eight_declarations_twenty_distinct_group_iris() {
         .collect();
     assert_eq!(
         group_iris.len(),
-        20,
-        "the union of every declaration's own groups[].iri must have exactly 20 distinct \
-         members (caldav 3, erpnext 1, forgejo 1, gitlab 1, o365 3, pennylane 1, stalwart 7, \
-         visio 3); \
+        expected_total_groups(),
+        "the union of every declaration's own groups[].iri must have exactly as many distinct \
+         members as the per-kind table below accounts for; \
          got {}: {group_iris:?}",
         group_iris.len()
     );
@@ -105,19 +116,8 @@ fn eight_declarations_twenty_distinct_group_iris() {
 
 #[test]
 fn per_kind_group_counts_match_each_connectors_own_declaration_ttl() {
-    let declarations = all_eight_declarations();
-    let expected: [(&str, usize); 8] = [
-        ("caldav", 3),
-        ("erpnext", 1),
-        ("forgejo", 1),
-        ("gitlab", 1),
-        ("o365", 3),
-        ("pennylane", 1),
-        ("stalwart", 7),
-        // contreforts/contreforts-workspace#92: Identity, Kutt, Service.
-        ("visio", 3),
-    ];
-    for (kind, expected_count) in expected {
+    let declarations = all_declarations();
+    for &(kind, expected_count) in GROUPS_PER_KIND {
         let declaration = declarations
             .iter()
             .find(|d| kind_of(d) == kind)
@@ -137,21 +137,21 @@ fn per_kind_group_counts_match_each_connectors_own_declaration_ttl() {
 }
 
 #[test]
-fn all_twenty_groups_carry_both_a_label_and_an_order() {
-    let declarations = all_eight_declarations();
+fn every_group_carries_both_a_label_and_an_order() {
+    let declarations = all_declarations();
     for declaration in &declarations {
         let kind = kind_of(declaration);
         for group in &declaration.groups {
             assert!(
                 group.label.is_some(),
-                "{kind}'s group {} carries no rdfs:label -- every one of the 20 real \
+                "{kind}'s group {} carries no rdfs:label -- every one of the real \
                  sh:PropertyGroup subjects tree-wide is confirmed (by direct inspection of \
                  every connector's own declaration.ttl) to declare one",
                 group.iri
             );
             assert!(
                 group.order.is_some(),
-                "{kind}'s group {} carries no sh:order -- every one of the 20 real \
+                "{kind}'s group {} carries no sh:order -- every one of the real \
                  sh:PropertyGroup subjects tree-wide is confirmed to declare one",
                 group.iri
             );
@@ -172,7 +172,7 @@ fn every_top_level_propertys_group_reference_resolves_to_a_descriptor_on_its_own
     // this issue exists to close (contreforts-workspace#19, comment 6689). Real connectors are
     // expected to have none (see the dangling-reference fixture in contreforts-core's own
     // PR 1 for the synthetic case) -- this proves that expectation, not merely restating it.
-    let declarations = all_eight_declarations();
+    let declarations = all_declarations();
     for declaration in &declarations {
         let kind = kind_of(declaration);
         let known_group_iris: BTreeSet<&str> =
@@ -196,17 +196,17 @@ fn every_top_level_propertys_group_reference_resolves_to_a_descriptor_on_its_own
 /// deliberately as a `None`-pinning assertion so that W3 landing would flip it visibly (its
 /// own comment: "If this assertion already fails, W3 landed out of order and the chain is
 /// broken"). That is exactly what has now happened, on purpose -- W3 added `rdfs:label` and
-/// `sh:description` to all seven connectors' own node shapes, so the pinned expectation
+/// `sh:description` to every contributor's own node shape, so the pinned expectation
 /// (`None` for every kind) is now false by design, not by regression. This is a sanctioned
 /// redefinition of that test's intent, not a weakening of it: W2's version proved the
 /// pre-W3 state; this version proves the post-W3 state, with the same rigor -- every kind
 /// checked individually, failures naming the kind, not a bare count.
 #[test]
 fn every_real_connector_has_a_non_empty_label_and_description() {
-    let declarations = all_eight_declarations();
+    let declarations = all_declarations();
     assert_eq!(
         declarations.len(),
-        8,
+        contreforts_product::CONTRIBUTORS.len(),
         "expected exactly 8 declarations, one per real connector"
     );
 
@@ -227,12 +227,12 @@ fn every_real_connector_has_a_non_empty_label_and_description() {
 
     assert!(
         missing_label.is_empty(),
-        "expected every one of the 8 real connectors' own node shape to carry a non-empty \
+        "expected every contributor's own node shape to carry a non-empty \
          rdfs:label (W3, contreforts-workspace#94); missing or empty for: {missing_label:?}"
     );
     assert!(
         missing_description.is_empty(),
-        "expected every one of the 8 real connectors' own node shape to carry a non-empty \
+        "expected every contributor's own node shape to carry a non-empty \
          sh:description (W3, contreforts-workspace#94); missing or empty for: \
          {missing_description:?}"
     );
@@ -243,8 +243,8 @@ fn every_real_connector_has_a_non_empty_label_and_description() {
 /// would be exactly the "not derivable" problem W3 exists to fix, reintroduced one level up.
 /// Failures name both kinds sharing a value, not just a count.
 #[test]
-fn the_eight_labels_are_pairwise_distinct() {
-    let declarations = all_eight_declarations();
+fn the_labels_are_pairwise_distinct() {
+    let declarations = all_declarations();
     let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for declaration in &declarations {
         let kind = kind_of(declaration);
@@ -261,8 +261,8 @@ fn the_eight_labels_are_pairwise_distinct() {
     }
     assert_eq!(
         seen.len(),
-        8,
-        "expected 8 distinct labels, one per connector"
+        contreforts_product::CONTRIBUTORS.len(),
+        "expected one distinct label per contributor"
     );
 }
 
@@ -272,8 +272,8 @@ fn the_eight_labels_are_pairwise_distinct() {
 /// it. Failures name both kinds sharing a value, or the specific kind whose description
 /// fails the length check, not just a count.
 #[test]
-fn the_eight_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_label() {
-    let declarations = all_eight_declarations();
+fn the_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_label() {
+    let declarations = all_declarations();
 
     let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for declaration in &declarations {
@@ -297,13 +297,13 @@ fn the_eight_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_lab
         if let Some(previous_kind) = seen.insert(description.to_string(), kind) {
             panic!(
                 "{previous_kind} and {kind} both carry sh:description {description:?} -- the \
-                 seven connector descriptions must be pairwise distinct"
+                 connector descriptions must be pairwise distinct"
             );
         }
     }
     assert_eq!(
         seen.len(),
-        8,
-        "expected 8 distinct descriptions, one per connector"
+        contreforts_product::CONTRIBUTORS.len(),
+        "expected one distinct description per contributor"
     );
 }

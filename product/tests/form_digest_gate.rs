@@ -6,7 +6,7 @@
 //! ## Why these live here and not in `contreforts-declaration`
 //!
 //! W4 built the digest (`contreforts_declaration::form_schemas`, `contreforts-core#34`) but
-//! could not assert anything about *this product's* seven connectors: `contreforts-declaration`
+//! could not assert anything about *this product's* contributors: `contreforts-declaration`
 //! depends on only `shacl-rust`, `oxigraph`, `thiserror` and `tracing`, so it cannot see
 //! `contreforts_product::PRODUCT_GRAPH_TTL` or any connector crate. `product/` is where the
 //! assembled graph exists, and where every existing cross-connector assertion already lives
@@ -42,7 +42,8 @@
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 use std::collections::BTreeSet;
 
@@ -224,14 +225,14 @@ fn build_rs_calls_the_digest_and_renders_both_failure_paths_through_one_helper()
 
 // ─────────────────────────────────────────────────────────────────────────
 // The two assertions W4 could not host: they need PRODUCT_GRAPH_TTL.
-// Gated on all seven connector features, matching declaration_gaps.rs:18-26.
+// Gated on every connector feature, matching declaration_gaps.rs.
 // ─────────────────────────────────────────────────────────────────────────
 
-/// Exactly **eight** form schemas, one per contributor -- not twelve.
+/// One form schema per contributor -- not one per `sh:NodeShape`.
 ///
-/// The number matters and is not the obvious one. `PRODUCT_GRAPH_TTL` carries twelve
-/// `sh:NodeShape` subjects; four of them are caldav's and o365's `sh:xone` alternative shapes,
-/// which carry no `sh:targetClass` and are not connectors. A digest that selected node shapes
+/// The distinction matters and is not the obvious one. `PRODUCT_GRAPH_TTL` carries four more
+/// `sh:NodeShape` subjects than it has contributors: caldav's and o365's `sh:xone` alternative
+/// shapes, which carry no `sh:targetClass` and are not connectors. A digest that selected node shapes
 /// rather than `sh:targetClass` carriers would hand the config UI four phantom connectors with
 /// no kind -- and would report success doing it.
 ///
@@ -250,11 +251,11 @@ fn build_rs_calls_the_digest_and_renders_both_failure_paths_through_one_helper()
     feature = "visio"
 ))]
 #[test]
-fn the_product_graph_digests_into_exactly_the_eight_wired_connectors() {
+fn the_product_graph_digests_into_exactly_the_wired_contributors() {
     let schemas = contreforts_declaration::form_schemas(contreforts_product::PRODUCT_GRAPH_TTL)
         .unwrap_or_else(|errors| {
             panic!(
-                "PRODUCT_GRAPH_TTL is assembled from eight already-validated declaration.ttl \
+                "PRODUCT_GRAPH_TTL is assembled from already-validated declaration.ttl \
                  files and must digest into a renderable form; got {} failure(s): {errors:?}",
                 errors.len()
             )
@@ -262,19 +263,14 @@ fn the_product_graph_digests_into_exactly_the_eight_wired_connectors() {
 
     let kinds: BTreeSet<&str> = schemas.iter().map(|s| s.kind.as_str()).collect();
 
+    let wired: BTreeSet<&str> = contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
+        .collect();
     assert_eq!(
-        kinds,
-        BTreeSet::from([
-            "caldav",
-            "erpnext",
-            "forgejo",
-            "gitlab",
-            "o365",
-            "pennylane",
-            "stalwart",
-            "visio",
-        ]),
-        "the digest must yield one schema per wired connector kind"
+        kinds, wired,
+        "the digest must yield one schema per wired contributor -- the kind list itself is \
+         pinned once, in product/src/lib.rs's contributor_kinds_are_exactly_these"
     );
 
     // Asserted after the set, deliberately: `kinds` is a set, so it
@@ -282,10 +278,10 @@ fn the_product_graph_digests_into_exactly_the_eight_wired_connectors() {
     // emitted the same kind twice.
     assert_eq!(
         schemas.len(),
-        8,
-        "expected exactly 8 schemas -- one per contributor, NOT one per sh:NodeShape subject \
-         (there are 12 of those; caldav's and o365's four sh:xone alternatives carry no \
-         sh:targetClass and are not connectors); got kinds: {:?}",
+        contreforts_product::CONTRIBUTORS.len(),
+        "expected one schema per contributor, NOT one per sh:NodeShape subject (there are four \
+         more of those; caldav's and o365's sh:xone alternatives carry no sh:targetClass and \
+         are not connectors); got kinds: {:?}",
         schemas.iter().map(|s| &s.kind).collect::<Vec<_>>()
     );
 
@@ -326,7 +322,8 @@ fn the_product_graph_digests_into_exactly_the_eight_wired_connectors() {
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 #[test]
 fn every_kinds_flattened_field_ids_equal_its_declared_sh_path_set() {
@@ -387,6 +384,19 @@ fn every_kinds_flattened_field_ids_equal_its_declared_sh_path_set() {
                 "customer",
             ],
         ),
+        // contreforts/contreforts-workspace#92 -- the row whose absence this test's own
+        // coverage check now catches.
+        (
+            "visio",
+            &[
+                "label",
+                "customer",
+                "kuttBaseUrl",
+                "kuttApiKey",
+                "serviceApiKey",
+                "listenPort",
+            ],
+        ),
     ];
 
     let schemas = contreforts_declaration::form_schemas(contreforts_product::PRODUCT_GRAPH_TTL)
@@ -427,16 +437,30 @@ fn every_kinds_flattened_field_ids_equal_its_declared_sh_path_set() {
         total_fields += actual.len();
     }
 
-    // 3 + 3 + 4 + 2 + 8 + 9 + 16. A per-kind loop over a `expected`
-    // table that lost an entry would still pass every iteration it ran;
-    // this pins how many fields the seven kinds account for in total.
+    // A per-kind loop over an `expected` table that lost an entry would still pass every
+    // iteration it ran, so the table's own coverage has to be asserted separately. Both checks
+    // below now derive: the total is summed from the same table (arithmetic, not a fact worth
+    // restating), and the coverage is measured against this build's CONTRIBUTORS.
+    //
+    // That second one was not merely verbose, it was WRONG: this assertion read `7` while the
+    // graph carried eight contributors, and it passed -- because the loop walks `expected`
+    // rather than the contributor list, so visio's field set was silently unpinned
+    // (contreforts/contreforts-workspace#92, found while decoupling these counts). Deriving it
+    // turns exactly that into a failure.
+    let expected_total: usize = expected.iter().map(|(_, fields)| fields.len()).sum();
     assert_eq!(
-        total_fields, 45,
-        "the seven connectors declare 45 fields between them"
+        total_fields, expected_total,
+        "the digested field sets must account for every field the expectation table lists"
     );
+    let covered: BTreeSet<&str> = expected.iter().map(|(kind, _)| *kind).collect();
+    let wired: BTreeSet<&str> = contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
+        .collect();
     assert_eq!(
-        expected.len(),
-        7,
-        "all seven wired connectors must be covered by the expectation table"
+        covered,
+        wired,
+        "every wired contributor must have a row in the expectation table; missing: {:?}",
+        wired.difference(&covered).collect::<Vec<_>>()
     );
 }

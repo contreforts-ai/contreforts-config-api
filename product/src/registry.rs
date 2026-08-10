@@ -156,7 +156,8 @@ use std::fmt;
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 use contreforts_core::ConnectorError;
 use contreforts_core::ContrefortsConnector;
@@ -346,7 +347,8 @@ impl std::error::Error for BuildError {}
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 fn build_generic<C, T>(
     kind: &str,
@@ -510,7 +512,8 @@ where
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 fn config_field_exists(
     real: &serde_json::Map<String, serde_json::Value>,

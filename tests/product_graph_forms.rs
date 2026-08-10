@@ -30,7 +30,7 @@
 //!
 //! `graph_version` is carried on this surface as the `ETag` **header** rather than in the body,
 //! because the body is `Vec<FormSchema>`/`FormSchema` verbatim and the acceptance criterion is
-//! that `/forms` returns "a JSON array of exactly 8 objects". The value-document surface, which
+//! that `/forms` returns "a JSON array with one object per contributor". The value-document surface, which
 //! has an envelope of its own, carries it as a body field; `tests/connector_values.rs` asserts
 //! the two agree. See the task report's design-decision section.
 
@@ -43,22 +43,23 @@ use serde_json::Value;
 
 use common::{DECLARED_FIELD_SETS, DECLARED_SECRET_FIELDS, request, request_with_headers};
 
-/// The eight kinds that contribute a declaration to this crate's compiled-in `PRODUCT_GRAPH_TTL`
-/// (`Cargo.toml`'s `contreforts-product` features). Deliberately a separate literal from
-/// [`DECLARED_FIELD_SETS`]'s keys: `eight_digested_schemas_are_served_one_per_declared_kind`
-/// checks the served kinds against this, and every other test then indexes the field/secret
-/// tables by name -- so a table that lost an entry is a missing-key panic, not a silently
-/// shorter loop.
-const ALL_EIGHT_KINDS: [&str; 8] = [
-    "forgejo",
-    "stalwart",
-    "gitlab",
-    "caldav",
-    "o365",
-    "erpnext",
-    "pennylane",
-    "visio",
-];
+/// Every kind that contributes a declaration to this crate's compiled-in `PRODUCT_GRAPH_TTL`,
+/// derived from the build's own manifest rather than restated (the one literal list lives in
+/// `product/src/lib.rs`).
+///
+/// Deliberately NOT the same thing as [`DECLARED_FIELD_SETS`]'s keys, which stay literal: those
+/// are facts about each connector's own `declaration.ttl`, and re-deriving them would compare
+/// the implementation to itself. The *kind list* is not such a fact -- it is this build's
+/// feature set, produced by an independent mechanism (`links`/`DEP_*`), so checking the served
+/// kinds against it is evidence rather than restatement. Every other test still indexes the
+/// field/secret tables by name, so a table that lost an entry is a missing-key panic, not a
+/// silently shorter loop.
+fn all_kinds() -> Vec<&'static str> {
+    contreforts_product::CONTRIBUTORS
+        .iter()
+        .map(|c| c.kind)
+        .collect()
+}
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -193,13 +194,13 @@ pub fn etag_value(headers: &axum::http::HeaderMap) -> String {
 /// this route on `validate()` -- or on anything that reduces the aggregate to one shape -- serves
 /// **one** schema here, not seven, and this assertion says so in those words.
 #[tokio::test]
-async fn eight_digested_schemas_are_served_one_per_declared_kind() {
+async fn one_digested_schema_is_served_per_contributor() {
     let h = common::harness();
 
     let schemas = all_forms(&h.router).await;
     let served: Vec<&str> = schemas.iter().filter_map(|s| s["kind"].as_str()).collect();
 
-    for kind in ALL_EIGHT_KINDS {
+    for kind in all_kinds() {
         assert!(
             served.contains(&kind),
             "connector kind '{kind}' has no digested form schema -- served kinds: {served:?}"
@@ -207,8 +208,8 @@ async fn eight_digested_schemas_are_served_one_per_declared_kind() {
     }
     assert_eq!(
         served.len(),
-        8,
-        "expected exactly 8 digested form schemas, one per declared connector kind, got {}: \
+        contreforts_product::CONTRIBUTORS.len(),
+        "expected one digested form schema per contributor, got {}: \
          {served:?}. A single schema here is the signature of building this route on \
          contreforts_declaration::validate() (the singular entry point, which folds the whole \
          aggregate product graph into ONE Declaration) instead of declarations() -- \
