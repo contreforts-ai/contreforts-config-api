@@ -6,8 +6,11 @@
 //!
 //! Every test here calls only `contreforts_declaration`'s existing public API
 //! (`validate`, `Declaration`, `PropertyShape`) -- no production code changes were made to
-//! write these; that is the point. They fail today because of what that API does (and does
-//! not) capture, not because anything is missing to compile.
+//! write these; that is the point. They failed when written because of what that API did (and
+//! did not) capture, not because anything was missing to compile.
+//!
+//! Defect 1 has since been fixed (contreforts-config-api#37) and its test inverted in place --
+//! see the banner above it. The remaining defects below still describe real gaps.
 //!
 //! Gated on every connector feature contreforts-config-api enables in its own `Cargo.toml`
 //! (`forgejo`, `stalwart`, `gitlab`, `caldav`, `o365`, `erpnext`, `pennylane`) -- run with
@@ -21,10 +24,11 @@
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 
-// ── Defect 1: `find_connector_shape` (model.rs:292-296) picks the first ────────────────────
+// ── Defect 1, FIXED (contreforts-config-api#37) ───────────────────────────────────────────
 // `sh:NodeShape` carrying `sh:targetClass` in parse order, documented there as safe only
 // because "no real declaration does [have more than one] today". `PRODUCT_GRAPH_TTL`, with
 // every connector feature enabled, is the union of all 7 connectors' own declarations, each
@@ -35,7 +39,7 @@
 // exactly what happens today, not a hypothesis.
 
 #[test]
-fn validate_on_the_aggregate_product_graph_silently_picks_one_of_seven_connectors() {
+fn validate_on_the_aggregate_product_graph_describes_every_contributor() {
     let declaration = contreforts_declaration::validate(contreforts_product::PRODUCT_GRAPH_TTL)
         .expect(
             "the aggregate product graph is well-formed SHACL -- every connector's own \
@@ -76,6 +80,10 @@ fn validate_on_the_aggregate_product_graph_silently_picks_one_of_seven_connector
             "https://contreforts.ds-labs.org/ontologies/erpnext#companyName",
         ),
         (
+            "visio",
+            "https://contreforts.ds-labs.org/ontologies/visio#kuttBaseUrl",
+        ),
+        (
             "pennylane",
             "https://contreforts.ds-labs.org/ontologies/pennylane#baseUrl",
         ),
@@ -100,7 +108,7 @@ fn validate_on_the_aggregate_product_graph_silently_picks_one_of_seven_connector
     // appear.
     let present_count = present.len();
     assert_eq!(
-        present_count, 7,
+        present_count, 8,
         "validate(PRODUCT_GRAPH_TTL).properties should carry a connector-distinguishing \
          field from every one of the 7 connectors that contributed to the aggregate graph; \
          got only {present_count} of 7 ({present:?}). This is model.rs:292-296's \
