@@ -643,7 +643,12 @@ async fn an_undeclared_kind_is_a_named_refusal_not_an_empty_value_document() {
     let h = common::harness();
     seed_company(&h.router, SLUG).await;
 
-    for kind in ["visio", "matrix", "smtp", "vector_store"] {
+    // `visio` was in this list until contreforts/contreforts-workspace#92 gave it a
+    // declaration.ttl -- it is now declared, validated and served like every other connector,
+    // so it belongs in the *positive* cases above, not here. The three that remain are the
+    // three `contreforts_product::UNDECLARED_CONNECTOR_KINDS` still names, each with its own
+    // hand-written typed screen in the webui.
+    for kind in ["matrix", "smtp", "vector_store"] {
         let (status, body) = request(
             &h.router,
             Method::GET,
@@ -684,7 +689,12 @@ async fn writing_or_deleting_an_undeclared_kind_is_refused_by_this_routes_own_vo
     let h = common::harness();
     seed_company(&h.router, SLUG).await;
 
-    for kind in ["visio", "matrix", "smtp", "vector_store"] {
+    // `visio` was in this list until contreforts/contreforts-workspace#92 gave it a
+    // declaration.ttl -- it is now declared, validated and served like every other connector,
+    // so it belongs in the *positive* cases above, not here. The three that remain are the
+    // three `contreforts_product::UNDECLARED_CONNECTOR_KINDS` still names, each with its own
+    // hand-written typed screen in the webui.
+    for kind in ["matrix", "smtp", "vector_store"] {
         let url = format!("/api/v1/companies/{SLUG}/connector-values/{kind}/{LABEL}");
 
         for (method, body) in [

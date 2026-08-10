@@ -6,10 +6,10 @@
 //! existing cross-connector test already lives (see `tests/declaration_gaps.rs`).
 //!
 //! The single most important discipline in this file, same as PR 1's: assert on group IRIs,
-//! never on labels. Only 10 distinct label strings cover the 17 real sh:PropertyGroup subjects
+//! never on labels. Only 12 distinct label strings cover the 20 real sh:PropertyGroup subjects
 //! tree-wide ("Connection" alone appears 6 times: caldav, erpnext, forgejo, gitlab, o365,
 //! pennylane all name their first group "Connection") -- a label-keyed set would silently
-//! under-count 17 as 10 while reporting green.
+//! under-count 20 as 12 while reporting green.
 //!
 //! Gated on every connector feature this crate enables (`forgejo`, `stalwart`, `gitlab`,
 //! `caldav`, `o365`, `erpnext`, `pennylane`), matching `declaration_gaps.rs:18-26` exactly --
@@ -22,7 +22,8 @@
     feature = "caldav",
     feature = "o365",
     feature = "erpnext",
-    feature = "pennylane"
+    feature = "pennylane",
+    feature = "visio"
 ))]
 
 use std::collections::BTreeSet;
@@ -35,7 +36,8 @@ use contreforts_declaration::{Declaration, declarations};
 /// because that helper is a private `fn` in the parent crate's binary/lib, not part of this
 /// crate's own public surface, and `product/` is a separate crate in this workspace.
 fn kind_of(declaration: &Declaration) -> &'static str {
-    const KNOWN_KINDS: [&str; 7] = [
+    // Eight since contreforts/contreforts-workspace#92 added visio, which closed phase F.
+    const KNOWN_KINDS: [&str; 8] = [
         "caldav",
         "erpnext",
         "forgejo",
@@ -43,6 +45,7 @@ fn kind_of(declaration: &Declaration) -> &'static str {
         "o365",
         "pennylane",
         "stalwart",
+        "visio",
     ];
     KNOWN_KINDS
         .into_iter()
@@ -53,17 +56,17 @@ fn kind_of(declaration: &Declaration) -> &'static str {
         })
         .unwrap_or_else(|| {
             panic!(
-                "declaration target_class {} did not match any of the 7 known connector \
-                 kinds -- PRODUCT_GRAPH_TTL should only ever assemble these seven",
+                "declaration target_class {} did not match any of the 8 known connector \
+                 kinds -- PRODUCT_GRAPH_TTL should only ever assemble these eight",
                 declaration.target_class
             )
         })
 }
 
-fn all_seven_declarations() -> Vec<Declaration> {
+fn all_eight_declarations() -> Vec<Declaration> {
     declarations(contreforts_product::PRODUCT_GRAPH_TTL).unwrap_or_else(|violations| {
         panic!(
-            "PRODUCT_GRAPH_TTL is assembled from 7 already-individually-validated \
+            "PRODUCT_GRAPH_TTL is assembled from 8 already-individually-validated \
              declaration.ttl files (assemble.rs) and must validate clean as a whole; got: \
              {violations}"
         )
@@ -71,19 +74,19 @@ fn all_seven_declarations() -> Vec<Declaration> {
 }
 
 #[test]
-fn seven_declarations_seventeen_distinct_group_iris() {
-    let declarations = all_seven_declarations();
+fn eight_declarations_twenty_distinct_group_iris() {
+    let declarations = all_eight_declarations();
     assert_eq!(
         declarations.len(),
-        7,
-        "declarations(PRODUCT_GRAPH_TTL) must return exactly 7 Declarations, one per \
+        8,
+        "declarations(PRODUCT_GRAPH_TTL) must return exactly 8 Declarations, one per \
          enabled connector feature; got {}",
         declarations.len()
     );
 
     // Union by IRI, NOT by label -- see this file's own module doc comment. A label-keyed
     // HashSet<String> of `group.label` would collapse the 6 "Connection" groups (and the 2
-    // "Authentication", 2 "Scope") into one entry each, silently reporting 10 instead of 17
+    // "Authentication", 2 "Scope") into one entry each, silently reporting 12 instead of 20
     // while looking like a passing assertion.
     let group_iris: BTreeSet<&str> = declarations
         .iter()
@@ -91,9 +94,10 @@ fn seven_declarations_seventeen_distinct_group_iris() {
         .collect();
     assert_eq!(
         group_iris.len(),
-        17,
-        "the union of every declaration's own groups[].iri must have exactly 17 distinct \
-         members (caldav 3, erpnext 1, forgejo 1, gitlab 1, o365 3, pennylane 1, stalwart 7); \
+        20,
+        "the union of every declaration's own groups[].iri must have exactly 20 distinct \
+         members (caldav 3, erpnext 1, forgejo 1, gitlab 1, o365 3, pennylane 1, stalwart 7, \
+         visio 3); \
          got {}: {group_iris:?}",
         group_iris.len()
     );
@@ -101,8 +105,8 @@ fn seven_declarations_seventeen_distinct_group_iris() {
 
 #[test]
 fn per_kind_group_counts_match_each_connectors_own_declaration_ttl() {
-    let declarations = all_seven_declarations();
-    let expected: [(&str, usize); 7] = [
+    let declarations = all_eight_declarations();
+    let expected: [(&str, usize); 8] = [
         ("caldav", 3),
         ("erpnext", 1),
         ("forgejo", 1),
@@ -110,6 +114,8 @@ fn per_kind_group_counts_match_each_connectors_own_declaration_ttl() {
         ("o365", 3),
         ("pennylane", 1),
         ("stalwart", 7),
+        // contreforts/contreforts-workspace#92: Identity, Kutt, Service.
+        ("visio", 3),
     ];
     for (kind, expected_count) in expected {
         let declaration = declarations
@@ -131,21 +137,21 @@ fn per_kind_group_counts_match_each_connectors_own_declaration_ttl() {
 }
 
 #[test]
-fn all_seventeen_groups_carry_both_a_label_and_an_order() {
-    let declarations = all_seven_declarations();
+fn all_twenty_groups_carry_both_a_label_and_an_order() {
+    let declarations = all_eight_declarations();
     for declaration in &declarations {
         let kind = kind_of(declaration);
         for group in &declaration.groups {
             assert!(
                 group.label.is_some(),
-                "{kind}'s group {} carries no rdfs:label -- every one of the 17 real \
+                "{kind}'s group {} carries no rdfs:label -- every one of the 20 real \
                  sh:PropertyGroup subjects tree-wide is confirmed (by direct inspection of \
                  every connector's own declaration.ttl) to declare one",
                 group.iri
             );
             assert!(
                 group.order.is_some(),
-                "{kind}'s group {} carries no sh:order -- every one of the 17 real \
+                "{kind}'s group {} carries no sh:order -- every one of the 20 real \
                  sh:PropertyGroup subjects tree-wide is confirmed to declare one",
                 group.iri
             );
@@ -166,7 +172,7 @@ fn every_top_level_propertys_group_reference_resolves_to_a_descriptor_on_its_own
     // this issue exists to close (contreforts-workspace#19, comment 6689). Real connectors are
     // expected to have none (see the dangling-reference fixture in contreforts-core's own
     // PR 1 for the synthetic case) -- this proves that expectation, not merely restating it.
-    let declarations = all_seven_declarations();
+    let declarations = all_eight_declarations();
     for declaration in &declarations {
         let kind = kind_of(declaration);
         let known_group_iris: BTreeSet<&str> =
@@ -197,11 +203,11 @@ fn every_top_level_propertys_group_reference_resolves_to_a_descriptor_on_its_own
 /// checked individually, failures naming the kind, not a bare count.
 #[test]
 fn every_real_connector_has_a_non_empty_label_and_description() {
-    let declarations = all_seven_declarations();
+    let declarations = all_eight_declarations();
     assert_eq!(
         declarations.len(),
-        7,
-        "expected exactly 7 declarations, one per real connector"
+        8,
+        "expected exactly 8 declarations, one per real connector"
     );
 
     let mut missing_label: Vec<&str> = Vec::new();
@@ -221,12 +227,12 @@ fn every_real_connector_has_a_non_empty_label_and_description() {
 
     assert!(
         missing_label.is_empty(),
-        "expected every one of the 7 real connectors' own node shape to carry a non-empty \
+        "expected every one of the 8 real connectors' own node shape to carry a non-empty \
          rdfs:label (W3, contreforts-workspace#94); missing or empty for: {missing_label:?}"
     );
     assert!(
         missing_description.is_empty(),
-        "expected every one of the 7 real connectors' own node shape to carry a non-empty \
+        "expected every one of the 8 real connectors' own node shape to carry a non-empty \
          sh:description (W3, contreforts-workspace#94); missing or empty for: \
          {missing_description:?}"
     );
@@ -237,8 +243,8 @@ fn every_real_connector_has_a_non_empty_label_and_description() {
 /// would be exactly the "not derivable" problem W3 exists to fix, reintroduced one level up.
 /// Failures name both kinds sharing a value, not just a count.
 #[test]
-fn the_seven_labels_are_pairwise_distinct() {
-    let declarations = all_seven_declarations();
+fn the_eight_labels_are_pairwise_distinct() {
+    let declarations = all_eight_declarations();
     let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for declaration in &declarations {
         let kind = kind_of(declaration);
@@ -255,8 +261,8 @@ fn the_seven_labels_are_pairwise_distinct() {
     }
     assert_eq!(
         seen.len(),
-        7,
-        "expected 7 distinct labels, one per connector"
+        8,
+        "expected 8 distinct labels, one per connector"
     );
 }
 
@@ -266,8 +272,8 @@ fn the_seven_labels_are_pairwise_distinct() {
 /// it. Failures name both kinds sharing a value, or the specific kind whose description
 /// fails the length check, not just a count.
 #[test]
-fn the_seven_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_label() {
-    let declarations = all_seven_declarations();
+fn the_eight_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_label() {
+    let declarations = all_eight_declarations();
 
     let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for declaration in &declarations {
@@ -297,7 +303,7 @@ fn the_seven_descriptions_are_pairwise_distinct_and_each_longer_than_its_own_lab
     }
     assert_eq!(
         seen.len(),
-        7,
-        "expected 7 distinct descriptions, one per connector"
+        8,
+        "expected 8 distinct descriptions, one per connector"
     );
 }

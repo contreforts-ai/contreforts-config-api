@@ -197,11 +197,27 @@ pub const DECLARED_FIELD_SETS: &[(&str, &[&str])] = &[
             "customer",
         ],
     ),
+    // contreforts/contreforts-workspace#92: the eighth contributor. Read off
+    // `contreforts-visio-generator/declaration.ttl` and confirmed against the live
+    // `GET /product-graph/forms/visio`, which returns exactly these six -- the same six
+    // `contreforts-config`'s `set_visio_connector` writes.
+    (
+        "visio",
+        &[
+            "label",
+            "customer",
+            "kuttBaseUrl",
+            "kuttApiKey",
+            "serviceApiKey",
+            "listenPort",
+        ],
+    ),
 ];
 
 /// Every declared kind's `contreforts:secret true` field set, as a literal.
 ///
-/// **Seven kinds, not six.** contreforts-config-api#42 states "six of the seven kinds carry at
+/// **Eight kinds since contreforts/contreforts-workspace#92, and every one of them carries at
+/// least one secret.** contreforts-config-api#42 states "six of the seven kinds carry at
 /// least one `contreforts:secret true` field"; read off the seven `declaration.ttl` files and
 /// confirmed against `contreforts_declaration::form_schemas(PRODUCT_GRAPH_TTL)`, it is all
 /// seven -- every kind below has a non-empty set. The issue's own "Round trip, secret half, per
@@ -219,6 +235,9 @@ pub const DECLARED_SECRET_FIELDS: &[(&str, &[&str])] = &[
     ("caldav", &["password", "token"]),
     ("o365", &["clientSecret", "token", "refreshToken"]),
     ("stalwart", &["adminPass"]),
+    // contreforts/contreforts-workspace#92: visio carries two, both verified elided by a live
+    // read-back through `/connector-values/visio/{label}`.
+    ("visio", &["kuttApiKey", "serviceApiKey"]),
 ];
 
 /// Create a company, asserting it worked. Most tests need one before they can

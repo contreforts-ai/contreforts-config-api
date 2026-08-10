@@ -42,9 +42,13 @@ use common::request;
 /// Every connector kind that contributes a declaration to the real, compiled-in
 /// `PRODUCT_GRAPH_TTL` in this crate's own build (`Cargo.toml`'s `contreforts-product`
 /// dependency: `features = ["forgejo", "stalwart", "gitlab", "caldav", "o365", "erpnext",
-/// "pennylane"]`) -- seven kinds, confirmed against `contreforts_product::CONTRIBUTORS` and
-/// `product/src/lib.rs`'s own tests, not assumed.
-const ALL_SEVEN_KINDS: [&str; 7] = [
+/// "pennylane", "visio"]`) -- eight kinds, confirmed against `contreforts_product::CONTRIBUTORS`
+/// and `product/src/lib.rs`'s own tests, not assumed.
+///
+/// `visio` is the eighth (contreforts/contreforts-workspace#92). It is not a connector in the
+/// pulling sense -- it is an HTTP service -- but it contributes a declaration on exactly the
+/// same terms, which is what let the config UI stop hand-writing its form.
+const ALL_EIGHT_KINDS: [&str; 8] = [
     "forgejo",
     "stalwart",
     "gitlab",
@@ -52,6 +56,7 @@ const ALL_SEVEN_KINDS: [&str; 7] = [
     "o365",
     "erpnext",
     "pennylane",
+    "visio",
 ];
 
 fn properties_of(connector: &Value) -> &Vec<Value> {
@@ -98,7 +103,7 @@ async fn product_graph_connectors_route_serves_the_real_product_graph() {
 }
 
 /// "All seven kinds present, by name, not by count" -- contreforts-config-api#27's own
-/// Required Tests section: a route that returned 7 anonymous or malformed entries would
+/// Required Tests section: a route that returned 8 anonymous or malformed entries would
 /// pass a bare `len() == 7` check while still being useless; this names every one, the same
 /// way contreforts-config-api#6's `NoSuchKind` refuses to collapse distinguishable failures
 /// into one.
@@ -118,7 +123,7 @@ async fn all_seven_connector_kinds_are_present_by_name() {
     let served = body.as_array().cloned().unwrap_or_default();
     let served_kinds: Vec<&str> = served.iter().filter_map(|c| c["kind"].as_str()).collect();
 
-    for kind in ALL_SEVEN_KINDS {
+    for kind in ALL_EIGHT_KINDS {
         assert!(
             served_kinds.contains(&kind),
             "connector kind '{kind}' is missing from the served product graph -- got kinds: \
@@ -127,8 +132,8 @@ async fn all_seven_connector_kinds_are_present_by_name() {
     }
     assert_eq!(
         served_kinds.len(),
-        7,
-        "expected exactly the 7 contributing connector kinds, got {}: {served_kinds:?}",
+        8,
+        "expected exactly the 8 contributing connector kinds, got {}: {served_kinds:?}",
         served_kinds.len()
     );
 }
@@ -150,7 +155,7 @@ async fn fetch_connector(router: &axum::Router, kind: &str) -> Value {
 }
 
 /// contreforts-config-api#27's Required Tests, bullet 1 ("Completeness, not superset"): for
-/// each of the seven connectors, the served property set equals its declaration's sh:path
+/// each of the eight contributors, the served property set equals its declaration's sh:path
 /// set exactly. Run against a first implementation that reuses `Declaration.properties`
 /// unmodified against the AGGREGATE `PRODUCT_GRAPH_TTL` via `contreforts_declaration::validate`
 /// directly, `find_connector_shape` (model.rs:292-296) would silently hand back the same one
