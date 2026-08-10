@@ -53,7 +53,7 @@ use contreforts_config::{
     CaldavConnectorAuth, CaldavConnectorConfig, CisoAssistantConnectorConfig, CompanyConfig,
     ConfigGraph, ConfigStore, ErpNextConnectorConfig, ForgejoConnectorConfig,
     GitlabConnectorConfig, O365ConnectorAuth, O365ConnectorConfig, PennylaneConnectorConfig,
-    StalwartConnectorConfig, VisioConnectorConfig, all_connector_kinds,
+    StalwartConnectorConfig, TextMirrorConnectorConfig, VisioConnectorConfig, all_connector_kinds,
 };
 use contreforts_core::namespaces::{self, CONFIG_GRAPH, CORE_NS};
 use contreforts_declaration::{ConnectorValidator, VariantRule, form_schemas};
@@ -237,6 +237,12 @@ fn full_patch(kind: &str) -> BTreeMap<String, Option<String>> {
             ("instanceUrl", "https://ciso.example.com"),
             ("token", "ciso-pat"),
         ]),
+        "text-mirror" => patch(&[
+            ("label", "main"),
+            ("mirrorRoot", "/var/lib/kb/mirror"),
+            ("maxDocuments", "40"),
+            ("maxExcerptsPerDocument", "3"),
+        ]),
         other => panic!("no fixture for kind '{other}'"),
     }
 }
@@ -371,6 +377,17 @@ fn write_typed(cg: &ConfigGraph, company: &str, kind: &str) {
                 },
             )
             .expect("typed ciso-assistant write"),
+        "text-mirror" => cg
+            .set_text_mirror_connector(
+                company,
+                &TextMirrorConnectorConfig {
+                    label: "main".to_string(),
+                    mirror_root: "/var/lib/kb/mirror".to_string(),
+                    max_documents: 40,
+                    max_excerpts_per_document: 3,
+                },
+            )
+            .expect("typed text-mirror write"),
         other => panic!("no typed writer for kind '{other}'"),
     }
 }

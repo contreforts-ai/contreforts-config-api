@@ -61,6 +61,10 @@ visio = ["dep:contreforts-visio-generator"]
 # `PUT /connector-values/ciso-assistant/main` answered `400 unknown connector kind`. A form for
 # something unsavable is worse than no form, so the two changes are one change.
 ciso-assistant = ["dep:contreforts-connector-ciso-assistant"]
+# contreforts/contreforts-workspace#8 + contreforts/contreforts-kg#10, landing together for the
+# same reason ciso-assistant's two halves did: a declaration without a descriptor renders a form
+# that cannot be saved.
+text-mirror = ["dep:contreforts-connector-text-mirror"]
 
 [dependencies]
 # Ordinary OPTIONAL dependency, deliberately NOT a [build-dependencies]
@@ -94,6 +98,7 @@ contreforts-connector-pennylane = { path = "../../contreforts-connector-pennylan
 # `links` (see its src/lib.rs).
 contreforts-visio-generator = { path = "../../contreforts-visio-generator", optional = true }
 contreforts-connector-ciso-assistant = { path = "../../contreforts-connector-ciso-assistant", optional = true }
+contreforts-connector-text-mirror = { path = "../../contreforts-connector-text-mirror", optional = true }
 # src/assemble.rs is compiled twice -- once into build.rs, once into this
 # library (the shared-source pattern; see src/assemble.rs's own doc
 # comment) -- and it calls contreforts_declaration::validate() either way,

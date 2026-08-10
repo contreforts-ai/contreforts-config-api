@@ -217,7 +217,8 @@ mod tests {
         feature = "erpnext",
         feature = "pennylane",
         feature = "visio",
-        feature = "ciso-assistant"
+        feature = "ciso-assistant",
+        feature = "text-mirror"
     ))]
     #[test]
     fn contributor_kinds_are_exactly_these() {
@@ -234,6 +235,7 @@ mod tests {
                 "o365",
                 "pennylane",
                 "stalwart",
+                "text-mirror",
                 "visio",
             ],
             "add the new kind here -- and check that nothing else needed a number changed, \
