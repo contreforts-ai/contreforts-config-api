@@ -230,7 +230,35 @@ fn main() {
     //
     // Rendered through the same `render_numbered_failures` the assembly path
     // above uses -- one renderer, so the two messages cannot drift.
-    if let Err(errors) = contreforts_declaration::form_schemas(&assembled.graph_turtle) {
+    // Skipped when nothing was compiled in, and that is not a loophole in the
+    // assertion above it -- it is the one input for which the assertion is
+    // wrong (contreforts/contreforts-config-api#52).
+    //
+    // `default = []`, so `cargo build -p contreforts-product` with no features
+    // assembles an *empty* graph. An empty graph has no `sh:NodeShape` carrying
+    // `sh:targetClass`, which `form_schemas` rightly refuses -- and the digest
+    // is right to: a declaration with no target class is invalid, and W4's
+    // totality is the point. What was wrong was applying it to a product that
+    // declared nothing.
+    //
+    // **The empty product is a supported configuration**, and this crate says
+    // so in its own tests: `src/lib.rs` asserts
+    // `CONTRIBUTORS.is_empty() == (PRODUCT_GRAPH_TRIPLE_COUNT == 0)` and has a
+    // branch for it, because `product/` belongs to the product developer, who
+    // chooses which connectors to ship. So the build script was failing for the
+    // one case the library is written to support, and
+    // `cargo clippy -p contreforts-product` -- with no `--features` -- could not
+    // run at all.
+    //
+    // Guarded on `contributors`, not on the graph being empty: a contributor
+    // that assembled *some* triples but no node shape is a real defect and must
+    // still fail here.
+    if assembled.contributors.is_empty() {
+        println!(
+            "cargo:warning=contreforts-product: no connector features enabled, so there is no \
+             product graph to digest. Enable the features this product ships."
+        );
+    } else if let Err(errors) = contreforts_declaration::form_schemas(&assembled.graph_turtle) {
         panic!(
             "{}",
             assemble::render_numbered_failures(

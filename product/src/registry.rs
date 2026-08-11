@@ -541,6 +541,25 @@ fn config_field_exists(
 /// (`auth.access_token`) configFields.
 ///
 /// Returns an empty string when nothing matches, so the caller can append it blindly.
+///
+/// Gated exactly like `build_generic`, its only caller, and for the same reason: the list
+/// names the **constructible** connectors, not all of them — a declaration-only connector
+/// (stalwart, visio, ciso-assistant, text-mirror) never reaches this path. Without the gate
+/// this was dead code under `default = []`, which `cargo clippy -p contreforts-product
+/// -- -D warnings` refuses; nobody saw it because that command could not run at all until
+/// contreforts/contreforts-config-api#52.
+///
+/// Preferred over `#[allow(dead_code)]`: forgetting to extend this list when a constructible
+/// connector is added produces a warning, where an `allow` would blind the check permanently.
+#[cfg(any(
+    feature = "forgejo",
+    feature = "gitlab",
+    feature = "caldav",
+    feature = "o365",
+    feature = "erpnext",
+    feature = "pennylane",
+    feature = "visio"
+))]
 fn declared_name_hint(detail: &str, config_fields: &[(&'static str, &'static str)]) -> String {
     let Some(rest) = detail.split_once("missing field `").map(|(_, r)| r) else {
         return String::new();
