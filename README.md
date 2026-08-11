@@ -35,6 +35,7 @@ All under `/api/v1`.
 | `GET` | `…/mappings/resolve?group_path=` | walks up to the nearest mapped ancestor |
 | `GET` `POST` | `/companies/{slug}/vector-stores` | |
 | `GET` `DELETE` | `/companies/{slug}/vector-stores/{label}` | |
+| `GET` `POST` | `/companies/{slug}/vector-stores/{label}/schema` | The **backing table**, not the configuration. See below. |
 | `GET` `POST` | `/companies/{slug}/knowledge-bases` | |
 | `GET` `DELETE` | `/companies/{slug}/knowledge-bases/{label}` | |
 | `GET` `POST` | `/companies/{slug}/agents/{matrix\|smtp}` | channel connectors |
@@ -162,3 +163,44 @@ cargo test -p contreforts-config-api
 Integration tests drive the real router over an in-memory store, so they cover
 the same wiring the binary uses. `tests/references.rs` is the one to read first:
 it pins the referential rules above.
+
+---
+
+## Provisioning a vector store's backing schema
+
+`contreforts-vecdb` creates no tables (`contreforts-vecdb#6`): the retained ACL model is one
+knowledge base = one store = one PostgreSQL role, so a schema is provisioned on purpose rather
+than conjured by whichever process connects first. These two routes are the supported way to
+do it, and they generate their DDL from the connector's own configuration — table name, column
+type, dimension.
+
+**`GET …/schema`** reports the truth and nothing else: whether the table exists, the column
+type and dimension **actually** read from the catalog, whether that matches the connector, and
+whether provisioning is possible at all. It is a read, and works with no DDL credential
+configured — an operator has to be able to ask "is my schema right" without holding one.
+
+**`POST …/schema`** creates the table when it is missing. Three outcomes and no others:
+
+| state | result |
+|---|---|
+| missing | created with the configured geometry |
+| present and matching | nothing is issued at all; idempotent |
+| present and **not** matching | `409`, and the table is left exactly as it is |
+
+**Nothing here is destructive.** No drop, no recreate, no alter. Dropping a table destroys a
+corpus that cost GPU-days; altering a column silently reinterprets every vector already
+stored. A geometry mismatch is an operator decision, taken deliberately in `psql`.
+
+### The DDL credential
+
+DDL runs on the store's `admin_url`, never on its query `url` — that one runs as a restricted
+role by design (`contreforts-vecdb#13`), and creating tables with it would make the read-only
+model decorative.
+
+`admin_url` is **write-only**: no endpoint serves it back, and the schema report carries
+`provisionable: true|false` rather than the value. A store without one is reported as not
+provisionable rather than failing obscurely.
+
+The accepted price, stated because it must be visible: **config-graph write access becomes a
+path to arbitrary DDL.** That was taken deliberately over the alternatives (an operator running
+emitted SQL by hand; credentials supplied per request) — see `contreforts-config-api#25`.
