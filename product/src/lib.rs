@@ -243,17 +243,77 @@ mod tests {
         );
     }
 
+    /// The manifest and the graph agree about what the graph **holds**, which
+    /// is not the same as agreeing about whether it is empty (#55).
+    ///
+    /// This asserted `CONTRIBUTORS.is_empty() == (PRODUCT_GRAPH_TRIPLE_COUNT
+    /// == 0)`, and that is **false**: with `default = []` the build reports
+    /// `assembled 47 triple(s) from 0 connector(s)`. Those 47 are core's own
+    /// canonical SKOS concept scheme, which `assemble` unions in
+    /// **unconditionally** — not just when a connector contributes something,
+    /// and not just when a connector's alignment references it
+    /// (`contreforts-config-api#35`, and `contreforts-workspace#83` before it,
+    /// which stopped each connector hand-restating the scheme).
+    ///
+    /// So the graph is never empty and the old assertion could only ever hold
+    /// by accident. Its own comment half-knew — *"an empty manifest implies an
+    /// empty (**or at least connector-free**) graph"* — and then asserted the
+    /// stricter of the two.
+    ///
+    /// Nobody saw it because `cargo test -p contreforts-product` with no
+    /// features could not get past `build.rs`, which panicked digesting that
+    /// same graph. `contreforts-config-api#52` fixed that and made this
+    /// reachable for the first time.
+    ///
+    /// What is asserted now is the property that is actually true and actually
+    /// worth having: **a contributor always puts triples in the graph, and with
+    /// no contributor the graph carries no connector's declaration.** Stated
+    /// against `targetClass` rather than against 47, because a literal here
+    /// would need editing every time core's scheme grows a concept — which is
+    /// the restated-count trap `undeclared_connector_kinds.rs` documents.
+    ///
+    /// Regardless of features, this must never panic just from being
+    /// referenced: the generated consts must always exist.
     #[test]
-    fn product_graph_ttl_and_contributors_agree_on_emptiness() {
-        // Whatever this build's feature set was, the two must agree: an
-        // empty manifest implies an empty (or at least connector-free)
-        // graph, and a non-empty manifest implies a non-empty graph.
-        // Regardless of features, this must never panic just from being
-        // referenced -- the generated consts must always exist.
-        assert_eq!(CONTRIBUTORS.is_empty(), PRODUCT_GRAPH_TRIPLE_COUNT == 0);
+    // `PRODUCT_GRAPH_TRIPLE_COUNT` is a `build.rs`-generated `const`, so clippy's
+    // constant folder sees through `> 0` and calls it pointless. Same reasoning
+    // as `forgejo_feature_on_contributes_to_the_product_graph` below: proving
+    // `build.rs` generated a non-trivial value is exactly the intent.
+    #[allow(clippy::assertions_on_constants)]
+    fn product_graph_ttl_and_contributors_agree_on_what_the_graph_holds() {
         if CONTRIBUTORS.is_empty() {
-            assert_eq!(PRODUCT_GRAPH_TTL.trim(), "");
+            assert!(
+                !PRODUCT_GRAPH_TTL.trim().is_empty(),
+                "the graph is never empty: core's SKOS concept scheme is unioned in \
+                 unconditionally (contreforts-config-api#35)"
+            );
+            assert!(
+                PRODUCT_GRAPH_TRIPLE_COUNT > 0,
+                "…and the count has to agree with the text it counts"
+            );
+            // `sh:targetClass` is what makes a declaration a connector's: it is
+            // the marker `form_schemas` refuses a graph for lacking, and the
+            // reason the empty product cannot be digested at all. Matched on
+            // the local name so the assertion survives however the re-serialised
+            // Turtle spells the namespace.
+            assert!(
+                !PRODUCT_GRAPH_TTL.contains("targetClass"),
+                "no connector is wired in, so nothing in the graph may declare a target \
+                 class -- if this fires, something is contributing without appearing in \
+                 CONTRIBUTORS, which is the leak this test could not previously see"
+            );
+            return;
         }
+
+        assert!(
+            PRODUCT_GRAPH_TRIPLE_COUNT > 0,
+            "a wired contributor always contributes triples"
+        );
+        assert!(
+            PRODUCT_GRAPH_TTL.contains("targetClass"),
+            "…and every contributor's declaration carries a target class, so a non-empty \
+             manifest implies at least one in the graph"
+        );
     }
 
     #[cfg(feature = "forgejo")]
