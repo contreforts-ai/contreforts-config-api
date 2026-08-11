@@ -14,7 +14,7 @@
 //! So: a hand-written `const` in plain source, with a mechanical proof behind it. This file is
 //! that proof. A hand-written constant is only honest if something recomputes it; the second
 //! test below recomputes it from `contreforts_config::all_connector_kinds()` minus the kinds
-//! the digest actually produces, so the day an eighth connector lands a `declaration.ttl` the
+//! the digest actually produces, so the day another connector lands a `declaration.ttl` the
 //! stale constant fails rather than telling the config UI to keep a hand-written bridge form
 //! for a connector that no longer needs one.
 //!
@@ -67,20 +67,20 @@ fn undeclared_connector_kinds_is_exactly_the_three_in_declarator_order() {
 /// -- and compares. Neither side is a copy of the constant, so agreement is evidence rather
 /// than restatement.
 ///
-/// Gated on every connector feature (`declaration_gaps.rs:18-26`'s gate verbatim): with
+/// Meaningful only when **every** connector that has a `declaration.ttl` is compiled in: with
 /// features off, `PRODUCT_GRAPH_TTL` is empty, the digested set is empty, and the difference
-/// would be all eleven kinds -- true, and completely uninformative. Run with
+/// would be every supported kind -- true, and completely uninformative. Run with
 /// `cargo test -p contreforts-product --all-features`.
-#[cfg(all(
-    feature = "forgejo",
-    feature = "stalwart",
-    feature = "gitlab",
-    feature = "caldav",
-    feature = "o365",
-    feature = "erpnext",
-    feature = "pennylane",
-    feature = "visio"
-))]
+///
+/// **That precondition is checked at run time, not by a `#[cfg(all(feature = …))]` list.** It
+/// was such a list, and the list went stale twice: it named eight features while the crate had
+/// ten, so a build with exactly those eight satisfied the gate, ran the test against a graph
+/// missing two contributors, and failed with a confusing set diff. Every connector added after
+/// it was written had to remember to edit it, and twice nobody did.
+///
+/// A `cfg` cannot enumerate "all features of this crate", so the list could only ever be
+/// hand-maintained. The partition assertion below replaces it: it derives the precondition from
+/// `CONTRIBUTORS` and says so by name when it does not hold.
 #[test]
 fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
     use std::collections::BTreeSet;
@@ -90,15 +90,35 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
         .map(|(kind, _type_name)| kind)
         .collect();
 
-    // Pinned so the subtraction below cannot go quietly right for the wrong reason: if
-    // `ALL_CONNECTOR_DESCRIPTORS` grew a thirteenth kind, 13 - 9 = 4 and the set comparison
-    // would fail with a confusing diff instead of this one line. It grew to twelve with
-    // contreforts/contreforts-kg#7, and this is the line that said so.
+    // The precondition, and the successor to the `cfg` gate. Every supported kind is either
+    // declared -- and therefore a contributor to *this* build's graph -- or in the constant.
+    // If a connector feature is off, `CONTRIBUTORS` is short and this fires, naming the cause,
+    // instead of the set comparison below failing with a diff that looks like a stale constant.
+    //
+    // It also subsumes the hand-pinned count this used to carry (`all_kinds.len() == 13`, a
+    // literal that had to be edited for every connector and whose own comment still said
+    // "twelve" while asserting thirteen). Derived from two live sources, so it keeps the
+    // one-line diagnostic without restating anything.
+    if contreforts_product::CONTRIBUTORS.is_empty() {
+        // `default = []`: nothing was compiled in, so there is nothing to measure. Reported
+        // rather than silently skipped -- see the module docs on why an uninformative pass is
+        // worse than none.
+        eprintln!(
+            "skipped: no connector features enabled, so PRODUCT_GRAPH_TTL is empty. \
+             Run with --all-features."
+        );
+        return;
+    }
     assert_eq!(
         all_kinds.len(),
-        13,
-        "ConnectorConfig supports thirteen connector kinds \
-         (contreforts-config's ALL_CONNECTOR_DESCRIPTORS); got: {all_kinds:?}"
+        contreforts_product::CONTRIBUTORS.len()
+            + contreforts_product::UNDECLARED_CONNECTOR_KINDS.len(),
+        "every supported kind must be either declared (and so a contributor to this build) or \
+         in UNDECLARED_CONNECTOR_KINDS. It is not, which almost always means this build has \
+         some connector features off -- run with --all-features. supported: {all_kinds:?}, \
+         contributors: {}, undeclared: {:?}",
+        contreforts_product::CONTRIBUTORS.len(),
+        contreforts_product::UNDECLARED_CONNECTOR_KINDS
     );
 
     let digested: BTreeSet<String> =
@@ -147,13 +167,15 @@ fn undeclared_connector_kinds_is_all_supported_kinds_minus_the_digested_ones() {
          kind was added or removed."
     );
 
-    // The two halves account for all eleven, with no kind in both and
-    // none in neither.
+    // The two halves account for every supported kind, with none in both and none in
+    // neither. Stated against `all_kinds.len()` rather than against a number, so a
+    // connector added or removed does not need this line edited.
     assert_eq!(
         computed.len() + digested.len(),
         all_kinds.len(),
-        "the declared and undeclared halves must partition the eleven supported kinds \
-         exactly: {digested:?} + {computed:?}"
+        "the declared and undeclared halves must partition all {} supported kinds \
+         exactly: {digested:?} + {computed:?}",
+        all_kinds.len()
     );
 }
 

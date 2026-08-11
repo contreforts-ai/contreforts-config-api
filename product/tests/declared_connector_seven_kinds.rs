@@ -46,6 +46,19 @@
 //! same `sh:xone` semantics.
 
 #![allow(clippy::too_many_lines)]
+// Every test in this file is `#[cfg(all(feature = …))]`, so under `default = []` they all
+// vanish and every helper below becomes dead — which `-D warnings` refuses. That is not a
+// defect here the way it would be in `src/`: whether a *test helper* is reachable depends
+// entirely on which cfg'd tests compiled, and gating each helper with the union of every
+// test's gate is a hand-maintained list that would go stale on the next connector. The
+// library keeps the strict rule; see `registry.rs::declared_name_hint`, which took the gate
+// rather than an allow, and why.
+//
+// Only visible since contreforts/contreforts-config-api#52 made
+// `cargo clippy -p contreforts-product -- -D warnings` runnable at all.
+#![allow(dead_code)]
+// Same cause, same reasoning: with every test cfg'd out, the imports they need are unused.
+#![allow(unused_imports)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
