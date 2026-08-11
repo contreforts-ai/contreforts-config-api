@@ -9,12 +9,13 @@
 //!
 //! `find_connector_shape` in `contreforts-core`'s declaration model used to `.find()` the
 //! *first* `sh:NodeShape` with `sh:targetClass` in a graph, silently discarding the rest of a
-//! multi-connector graph (contreforts/contreforts-config-api#27 item 3) -- fixed there
-//! (`contreforts-core#<the fix's own PR>`) by adding [`contreforts_declaration::declarations`],
-//! which walks every qualifying shape and returns one properly-scoped [`Declaration`] per
-//! connector kind. That is what this route is built on, not
-//! [`contreforts_declaration::validate`] (which still aggregates everything into one
-//! `Declaration` -- exactly wrong for a route that must tell kinds apart).
+//! multi-connector graph (contreforts/contreforts-config-api#27 item 3, tracked to closure as
+//! contreforts/contreforts-config-api#37) -- fixed in `contreforts-core` (commit `2d404eb`) by
+//! `find_connector_shapes` (plural) plus [`contreforts_declaration::declarations`], which walks
+//! every qualifying shape and returns one properly-scoped [`Declaration`] per connector kind.
+//! That is what this route is built on, not [`contreforts_declaration::validate`], which folds
+//! every connector shape into ONE `Declaration` -- correct for "what does this whole graph
+//! declare", exactly wrong for a route that must tell kinds apart.
 //!
 //! ## Route contract
 //!
@@ -504,7 +505,8 @@ unmapped:GeneralGroup a sh:PropertyGroup ;
     /// the check that W7 has not inherited contreforts-config-api#37: that issue's title
     /// over-claims `declarations()`, but its own pinned test calls
     /// `contreforts_declaration::validate` -- the *singular* entry point, which folds the whole
-    /// aggregate union into ONE `Declaration`. Anything built on it yields 1 here, not 7.
+    /// aggregate union into ONE `Declaration`. Anything built on it yields 1 here, not one per
+    /// contributor.
     #[test]
     fn build_forms_over_the_real_graph_yields_one_schema_per_declared_kind() {
         let schemas = build_forms(contreforts_product::PRODUCT_GRAPH_TTL)

@@ -151,14 +151,15 @@ async fn fetch_connector(router: &axum::Router, kind: &str) -> Value {
 }
 
 /// contreforts-config-api#27's Required Tests, bullet 1 ("Completeness, not superset"): for
-/// each of the eight contributors, the served property set equals its declaration's sh:path
-/// set exactly. Run against a first implementation that reuses `Declaration.properties`
-/// unmodified against the AGGREGATE `PRODUCT_GRAPH_TTL` via `contreforts_declaration::validate`
-/// directly, `find_connector_shape` (model.rs:292-296) would silently hand back the same one
-/// arbitrary connector's fields for every kind requested here -- six of these seven
-/// per-kind checks would fail (wrong field set, not merely "some fields"), which is the
-/// point: this test would only ever pass all seven cases through an implementation that
-/// really walks every connector's own shape.
+/// each contributor, the served property set equals its declaration's sh:path set exactly.
+/// Run against a first implementation that reuses `Declaration.properties` unmodified against
+/// the AGGREGATE `PRODUCT_GRAPH_TTL` via `contreforts_declaration::validate`
+/// directly, the pre-contreforts-config-api#37 `find_connector_shape` would have handed back
+/// the same one arbitrary connector's fields for every kind requested here -- every per-kind
+/// check but one would fail with the WRONG FIELD SET, not merely with "some fields missing",
+/// which is the point: this test only ever passes through an implementation that really walks
+/// every connector's own shape. It is deliberately not written in terms of a count, because
+/// the count is `CONTRIBUTORS.len()` and moves whenever a connector lands.
 #[tokio::test]
 async fn each_connector_kind_serves_exactly_its_declared_field_set() {
     let h = crate::common::harness();
