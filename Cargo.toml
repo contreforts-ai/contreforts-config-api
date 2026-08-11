@@ -31,6 +31,13 @@ oxigraph = { workspace = true }
 # `WriteCommand::SparqlUpdate` arm (via `oxigraph::sparql::SparqlEvaluator`) actually executes.
 # Verified with `cargo tree -p contreforts-config-api -i spargebra` after adding this.
 spargebra = "0.4.6"
+# contreforts-config-api#25 (implementing contreforts/contreforts-workspace#4): the
+# schema routes talk to PostgreSQL directly, with the store's `admin_url` DDL
+# credential -- deliberately not the restricted query role
+# (contreforts-vecdb#13). This crate cannot borrow contreforts-vecdb's pool for
+# that: that crate's `url` is the read role by design, and its
+# `plain_sql_identifier` is `pub(crate)` and unreachable from here.
+sqlx = { workspace = true }
 
 contreforts-core = { workspace = true }
 # contreforts-workspace#58 D8 part 2b: this crate now reaches configuration exclusively through
@@ -81,6 +88,7 @@ contreforts-product = { path = "product", features = ["forgejo", "stalwart", "gi
 [[bin]]
 name = "contreforts-config-api"
 path = "src/main.rs"
+
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

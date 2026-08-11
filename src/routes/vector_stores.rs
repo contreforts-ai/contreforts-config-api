@@ -29,6 +29,70 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+/// Clear every field this API accepts on the way **in** and must never serve on
+/// the way **out**.
+///
+/// Today that is exactly one: `VectorStoreConnectorConfig::admin_url`, the DDL
+/// credential (`contreforts-config-api#25`, implementing
+/// `contreforts/contreforts-workspace#4`).
+///
+/// # Why the read path was not enough
+///
+/// `ConfigGraph::get_vector_store_connector` never fetches the `adminUrl`
+/// triple at all — stronger than redacting it, since there is no code path
+/// where forgetting to redact leaks it — so every `GET` here was already clean.
+///
+/// The leak was on the **write** path, and it is the one an audit of the reader
+/// cannot see: `set` answered with `Json(config)`, the caller's *own request
+/// body*, which never passes through the graph at all. Measured, before this
+/// existed:
+///
+/// ```json
+/// {"admin_url":"postgres://ddl_role:hunter2@db.internal:5432/kb","kind":"pgvector", …}
+/// ```
+///
+/// That the caller already knows the value it just sent is not a defence. The
+/// response is logged, proxied and cached like any other, and `#25` states the
+/// requirement without an exception: *absent, not redacted-but-present, from
+/// any response body*.
+///
+/// # Why it takes the whole `ConnectorConfig`
+///
+/// `crate::routes::connectors::set` echoes a `SetConnectorRequest`, which is
+/// `ConnectorConfig` — so the same body reaches a caller through the generic
+/// route as well, and fixing only the typed one would leave the leak reachable
+/// by a different URL. One function, both call sites.
+///
+/// The `match` is deliberately not a wildcard: a future write-only field on
+/// another connector kind should force a decision here rather than inherit
+/// "serve it".
+pub(crate) fn without_write_only_fields(mut config: ConnectorConfig) -> ConnectorConfig {
+    match &mut config {
+        ConnectorConfig::VectorStore(store) => {
+            store.admin_url = None;
+        }
+        // Every other kind's secrets are ordinary `contreforts:secret` fields:
+        // stored in the graph and elided on read by D8. They are not write-only
+        // in this sense, and blanking them here would change what an echo means
+        // for eight connector kinds in a change about one field.
+        // `contreforts-config-api#53` carries the wider question of whether an
+        // echo should exist at all.
+        ConnectorConfig::ErpNext(_)
+        | ConnectorConfig::Pennylane(_)
+        | ConnectorConfig::Forgejo(_)
+        | ConnectorConfig::Gitlab(_)
+        | ConnectorConfig::O365(_)
+        | ConnectorConfig::Caldav(_)
+        | ConnectorConfig::Matrix(_)
+        | ConnectorConfig::Smtp(_)
+        | ConnectorConfig::Stalwart(_)
+        | ConnectorConfig::Visio(_)
+        | ConnectorConfig::CisoAssistant(_)
+        | ConnectorConfig::TextMirror(_) => {}
+    }
+    config
+}
+
 async fn list(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -70,7 +134,18 @@ async fn set(
         .service
         .set_connector(slug, ConnectorConfig::VectorStore(config.clone()))
         .await?;
-    Ok((StatusCode::OK, Json(config)))
+    // Not `Json(config)`: that is the caller's own body, `admin_url` included,
+    // and it never passes through the reader that elides it. See
+    // `without_write_only_fields`.
+    match without_write_only_fields(ConnectorConfig::VectorStore(config)) {
+        ConnectorConfig::VectorStore(config) => Ok((StatusCode::OK, Json(config))),
+        // Unreachable: the value was just constructed as this variant, and the
+        // function does not change which one it is.
+        other => Err(ApiError::Internal(format!(
+            "stripping write-only fields returned a {} where a vector store went in",
+            other.connector_type()
+        ))),
+    }
 }
 
 async fn get_one(
