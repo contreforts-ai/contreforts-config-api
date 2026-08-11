@@ -48,7 +48,28 @@ contreforts-core = { workspace = true }
 # need no second, KG-data-scoped handle: this crate has no `QueryEngine`/`Indexer`/`Reconciler`/
 # `SyncOrchestrator` anywhere in `src/`, so there is no longer any reason for a
 # `contreforts-kg` dependency here at all.
+#
+# CORRECTED for contreforts/contreforts-workspace#20 criterion 2: that last sentence stopped
+# being true with `src/routes/knowledge_base_data.rs`, and the dependency below is back for
+# exactly one reason. It is NOT a second configuration handle -- the config store is still
+# reached only through `contreforts-config`, and `contreforts-kg`'s `config_graph` shim stays
+# deleted. What the new route needs is the KG *data* store: `GraphStore::open_for_instance` /
+# `wipe` and `SyncOrchestrator::pull_all`, both of which had no caller outside tests until it.
 contreforts-config = { workspace = true }
+# contreforts/contreforts-workspace#20 criterion 2, decided 2026-08-11: "a route in
+# contreforts-config-api as the single implementation, plus a thin CLI client that calls it".
+# `src/routes/knowledge_base_data.rs` is the only module in this crate that touches this
+# dependency, and it uses four things from it -- `GraphStore` (open the addressed KG instance's
+# own on-disk store, count it, `wipe()` it), `SyncOrchestrator` (`with_entities` + `pull_all`),
+# `EntityDeclarations` (built from the connectors' own `declaration_ttl()`, contreforts-core#28's
+# supply seam, never from a connector crate named here) and nothing else. Chosen over a CLI in
+# the superproject because a framework operator runs a deployment they did not build and may have
+# no shell on the machine, let alone the datadir.
+#
+# This does NOT reintroduce the dependency direction contreforts-config-api#26 bans: that ban is
+# on `contreforts-kg` depending on a connector crate, which is still true -- `contreforts-kg`
+# receives declarations as plain Turtle `&str`. This edge runs the other way.
+contreforts-kg = { workspace = true }
 # contreforts-config-api#27: the product-graph route (routes/product_graph.rs) walks
 # contreforts_product::PRODUCT_GRAPH_TTL kind-by-kind via contreforts_declaration::declarations()
 # -- this crate needs the typed Declaration/PropertyShape/DeclarationVariant model directly, not

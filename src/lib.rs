@@ -7,9 +7,22 @@
 //! throttled read path, an event bus) plus the routes — so a product doesn't reimplement it to
 //! let operators edit configuration.
 //!
-//! It is deliberately *only* configuration. Nothing here syncs, reconciles,
-//! embeds or retrieves; there are no connector-crate dependencies, so the
-//! binary stays small and the crate compiles without pulling in every adapter.
+//! It is *almost* only configuration: nothing here reconciles, embeds or retrieves.
+//!
+//! CORRECTED for contreforts/contreforts-workspace#20 criterion 2: this paragraph used to read
+//! "Nothing here syncs, reconciles, embeds or retrieves; there are no connector-crate
+//! dependencies". The second clause had already been false since contreforts-config-api#4 —
+//! `contreforts-product` is a dependency of this crate and pulls in every enabled connector
+//! crate, which is how `build_connector_validator` gets a product graph at all. The first is
+//! false as of `routes::knowledge_base_data`, which drives a real
+//! `contreforts_kg::SyncOrchestrator::pull_all`.
+//!
+//! That is a deliberate, bounded exception rather than a change of scope, and the maintainer
+//! decision on contreforts/contreforts-workspace#20 (2026-08-11) is the reason: wipe-and-re-sync
+//! needs **one** implementation, and a route is it, because a framework operator runs a
+//! deployment they did not build and may have no shell on the machine. `contreforts-kg` is a
+//! dependency for exactly that one route; no other module in this crate holds a `GraphStore`, a
+//! `QueryEngine`, an `Indexer` or a `Reconciler`.
 //!
 //! # Embedding it
 //!
@@ -82,6 +95,7 @@ use tower_http::cors::{Any, CorsLayer};
 /// | GET DELETE | `/companies/{slug}/vector-stores/{label}` |
 /// | GET POST | `/companies/{slug}/knowledge-bases` |
 /// | GET DELETE | `/companies/{slug}/knowledge-bases/{label}` |
+/// | POST | `/companies/{slug}/knowledge-bases/{label}/wipe-and-resync` |
 /// | GET POST | `/companies/{slug}/agents/{matrix,smtp}` |
 /// | GET DELETE | `/companies/{slug}/agents/{matrix,smtp}/{label}` |
 /// | GET POST | `/companies/{slug}/agent-defs` |
@@ -107,6 +121,11 @@ pub fn build_router(state: AppState) -> Router {
         // separate from the CRUD over its configuration above.
         .merge(routes::vector_store_schema::routes())
         .merge(routes::knowledge_bases::routes())
+        // contreforts/contreforts-workspace#20 criterion 2: the *data* behind a knowledge base,
+        // separate from the CRUD over its definition above -- the same split
+        // `vector_store_schema` makes beside `vector_stores`, and here it is D9's own
+        // ("wipe is not delete").
+        .merge(routes::knowledge_base_data::routes())
         .merge(routes::agents::routes())
         .merge(routes::agent_defs::routes())
         .merge(routes::sparql_templates::routes())

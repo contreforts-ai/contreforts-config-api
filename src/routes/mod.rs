@@ -5,6 +5,7 @@ pub mod connector_values;
 pub mod connectors;
 pub mod graph;
 pub mod health;
+pub mod knowledge_base_data;
 pub mod knowledge_bases;
 pub mod mappings;
 pub mod product_graph;
