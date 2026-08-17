@@ -13,6 +13,7 @@ use tracing::info;
 use contreforts_config::{ConfigStore, ConfigStoreConfig, migrate_config_graph_if_needed};
 use contreforts_core::GraphConfig;
 
+use crate::auth::{AuthConfig, AuthVerifier};
 use crate::service::DEFAULT_READ_CONCURRENCY;
 use crate::validator::build_connector_validator;
 use crate::{AppState, ConfigService, build_router, spawn_writer};
@@ -133,7 +134,16 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
         validator,
     ));
 
-    let router = build_router(AppState::new(service));
+    // contreforts-config-api#61: resolved fresh here rather than folded into `ApiServerConfig`
+    // (which `ApiServerConfig::from_env` already reads a subset of environment variables into) --
+    // deliberately not fail-fast before the config-store checks above: an unverifiable *stored,
+    // hand-entered* configuration graph (comment 8067's own wording, restated above) is strictly
+    // worse to serve from than a missing OIDC setting, so the store's own integrity is still
+    // checked first. Nothing about *this* var's absence should ever be read as "auth is
+    // optional" -- `AuthConfig::from_env` itself has no fallback that leaves the API open.
+    let auth = Arc::new(AuthVerifier::new(AuthConfig::from_env()?));
+
+    let router = build_router(AppState::new(service, auth));
 
     let listener = TcpListener::bind(config.bind).await?;
     info!(%config.bind, "contreforts-config-api listening");

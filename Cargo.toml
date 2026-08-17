@@ -21,6 +21,14 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 oxigraph = { workspace = true }
+# contreforts-config-api#61: bearer-JWT verification (src/auth.rs) for every mutating route --
+# `jsonwebtoken` because it has a JWK/JWKS module (RFC 7517) that decodes a fetched JWKS straight
+# into a `DecodingKey`, so this crate never has to touch raw RSA/EC key material itself. Plain
+# version pin, no extra features: the crate's defaults already pull in `ring` for RS256/ES256.
+jsonwebtoken = "9"
+# Already a workspace dependency (this exact `json, rustls-tls` feature set) for connector
+# crates; reused here, not duplicated, to fetch each configured issuer's JWKS document.
+reqwest = { workspace = true }
 # contreforts-workspace#58 D7: the raw SPARQL `update` route (routes/graph.rs) parses every
 # update with `spargebra::SparqlParser` to inspect its operations structurally before letting it
 # reach the store -- a regex/substring check on the update text is bypassable by re-spelling the

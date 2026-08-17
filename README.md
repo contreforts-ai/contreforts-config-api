@@ -21,9 +21,16 @@ implementation and a route is it, because a framework operator runs a deployment
 they did not build and may have no shell on the machine.
 
 ```bash
-GRAPH_STORE_PATH=./graph_store cargo run -p contreforts-config-api
+GRAPH_STORE_PATH=./graph_store \
+CONFIG_API_OIDC_ISSUER=https://issuer.example.com \
+CONFIG_API_OIDC_JWKS_URL=https://issuer.example.com/.well-known/jwks.json \
+cargo run -p contreforts-config-api
 # → listening on 127.0.0.1:8581
 ```
+
+Every mutating route requires a bearer JWT verified against that issuer/JWKS — see
+[Authentication](#authentication) below. The two `CONFIG_API_OIDC_*` variables above are
+required; the process refuses to start without them.
 
 ---
 
@@ -126,16 +133,28 @@ the config graph rather than assume it saw everything.
 
 ```rust
 use std::sync::Arc;
-use contreforts_config_api::{AppState, ConfigService, build_router, spawn_writer};
+use std::time::Duration;
+use contreforts_config_api::{AppState, AuthConfig, AuthVerifier, ConfigService, build_connector_validator, build_router, spawn_writer};
 use contreforts_config_api::service::DEFAULT_READ_CONCURRENCY;
-use contreforts_kg::GraphStore;
+use contreforts_config::ConfigStore;
 
-let store = Arc::new(GraphStore::open("./graph_store")?);
+let store = ConfigStore::open("./config_store")?;
 let (event_tx, _rx) = tokio::sync::broadcast::channel(256);
-let command_tx = spawn_writer(Arc::clone(&store), event_tx.clone(), 128);
-let service = Arc::new(ConfigService::new(store, command_tx, event_tx, DEFAULT_READ_CONCURRENCY));
+let validator = Arc::new(build_connector_validator()?);
+let command_tx = spawn_writer(store.clone(), event_tx.clone(), 128, Arc::clone(&validator));
+let service = Arc::new(ConfigService::new(
+    store, command_tx, event_tx, DEFAULT_READ_CONCURRENCY, validator,
+));
 
-let router = build_router(AppState::new(service));   // merge into your own Router
+// Every mutating route requires a bearer JWT verified against this issuer/JWKS -- see
+// "Authentication" below.
+let auth = Arc::new(AuthVerifier::new(AuthConfig {
+    issuer: "https://issuer.example.com".to_string(),
+    jwks_url: "https://issuer.example.com/.well-known/jwks.json".to_string(),
+    audience: None,
+    jwks_ttl: Duration::from_secs(300),
+}));
+let router = build_router(AppState::new(service, auth));   // merge into your own Router
 ```
 
 A product that also syncs or serves RAG keeps its own `AppState` and merges this
@@ -151,15 +170,36 @@ router alongside its routes; nothing here assumes it owns the process.
 | `GRAPH_STORE_PATH` | per-user OS data dir | resolved by `contreforts-core::GraphConfig` |
 | `WEBUI_ORIGIN` | *(unset → `Any`)* | comma-separated CORS allow-list |
 | `CONFIG_API_READ_CONCURRENCY` | `8` | concurrent blocking reads |
+| `CONFIG_API_OIDC_ISSUER` | *(required)* | OIDC issuer that signs bearer tokens — must match callers' `iss` |
+| `CONFIG_API_OIDC_JWKS_URL` | *(required)* | that issuer's JWKS endpoint |
+| `CONFIG_API_OIDC_AUDIENCE` | *(unset → not checked)* | expected `aud` claim, when the issuer sets one |
 
 ---
 
-## A note on `/graph/sparql/update`
+## Authentication
 
-It is unrestricted: it can write outside `cfdata:graph/config`. That is
-deliberate — it is the escape hatch the config-graph explorer uses — but a
-deployment exposing this API beyond an operator audience should gate it at the
-reverse proxy.
+Every route mounted here requires a valid bearer JWT (`Authorization: Bearer <token>`),
+verified against `CONFIG_API_OIDC_ISSUER`/`CONFIG_API_OIDC_JWKS_URL`, **except**:
+
+- every `GET`/`HEAD`/`OPTIONS` route, and
+- `POST /graph/sparql/query` — a read despite its verb (`routes/graph.rs`'s own module doc:
+  it never reaches the write actor).
+
+That means `POST /graph/sparql/update` — this crate's escape hatch onto the raw store, still
+capable of writing outside `cfdata:graph/config` (see `routes/graph.rs`'s own guard for what it
+*does* restrict: reserved/instance graph targets, not who may call it) — now requires a token
+like every other write, closing the gap this section used to describe: this API is secure on its
+own terms, not only behind a reverse proxy.
+
+The issuer/JWKS endpoint is configurable, not hardcoded (contreforts-config-api#61): any
+OIDC-compliant provider publishing an RS256/ES256/EdDSA JWKS works. `dslabs/project-assistant`
+points this at a Zitadel instance (workstream `identity`, project-assistant#12); nothing in this
+crate assumes Zitadel specifically.
+
+A verified token becomes an `AuthUser { subject, roles }`, reachable from a handler via
+`Extension<AuthUser>`. No route in this crate checks a role yet — that is
+authoriz**ation**, a decision this issue deliberately left to whichever product defines what its
+roles actually mean.
 
 ---
 
