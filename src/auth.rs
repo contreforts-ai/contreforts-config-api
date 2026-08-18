@@ -660,4 +660,14 @@ BIa6Wp9E7zmNRBBAWkRl6ZwL7yavjxBNqLFqtRECgYEAhwakTjVCuLI9cZHarj9Y\n\
         headers.insert(AUTHORIZATION, "Bearer abc.def.ghi".parse().unwrap());
         assert_eq!(extract_bearer(&headers), Some("abc.def.ghi"));
     }
+
+    #[test]
+    fn sparql_query_exemption_is_driven_by_the_route_s_own_constant() {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v1{}", crate::routes::graph::SPARQL_QUERY_PATH))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert!(is_open(&req));
+    }
 }
