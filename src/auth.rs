@@ -507,6 +507,22 @@ QQNbfLU1Z3V7gWtkCOxNrgg=\n\
     }
 
     #[tokio::test]
+    async fn rejects_a_token_not_yet_valid() {
+        let token = mint(|claims| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            claims.insert("nbf".into(), json!(now + 3600));
+        });
+        let err = verifier()
+            .verify(&token)
+            .await
+            .expect_err("not-yet-valid token is rejected");
+        assert!(matches!(err, AuthError::Invalid));
+    }
+
+    #[tokio::test]
     async fn rejects_a_token_from_the_wrong_issuer() {
         let token = mint(|claims| {
             claims.insert(
