@@ -120,6 +120,7 @@ pub fn test_auth_verifier() -> AuthVerifier {
             jwks_url: "http://jwks.test-harness.invalid/unused".to_string(),
             audience: None,
             jwks_ttl: Duration::from_secs(3600),
+            http_timeout: Duration::from_secs(5),
         },
         jwks,
     )

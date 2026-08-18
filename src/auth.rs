@@ -99,6 +99,7 @@ impl AuthConfig {
             jwks_url,
             audience,
             jwks_ttl: Duration::from_secs(300),
+            http_timeout: Duration::from_secs(10),
         })
     }
 }
@@ -194,9 +195,13 @@ pub struct AuthVerifier {
 
 impl AuthVerifier {
     pub fn new(config: AuthConfig) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(config.http_timeout)
+            .build()
+            .expect("reqwest client with a timeout builds");
         Self {
             config,
-            http: reqwest::Client::new(),
+            http,
             cache: RwLock::new(None),
         }
     }
@@ -207,9 +212,13 @@ impl AuthVerifier {
     /// yet -- see this module's own doc comment) -- see `tests` below, and
     /// `tests/common/mod.rs`'s `harness()` in the crate's integration tests.
     pub fn with_static_jwks(config: AuthConfig, jwks: JwkSet) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(config.http_timeout)
+            .build()
+            .expect("reqwest client with a timeout builds");
         Self {
             config,
-            http: reqwest::Client::new(),
+            http,
             cache: RwLock::new(Some(CachedJwks {
                 set: Arc::new(jwks),
                 fetched_at: Instant::now(),
@@ -448,6 +457,7 @@ QQNbfLU1Z3V7gWtkCOxNrgg=\n\
             jwks_url: "http://jwks.test.invalid/unused".to_string(),
             audience: None,
             jwks_ttl: Duration::from_secs(3600),
+            http_timeout: Duration::from_secs(5),
         }
     }
 

@@ -55,6 +55,7 @@
 //!     jwks_url: "https://issuer.example.com/.well-known/jwks.json".to_string(),
 //!     audience: None,
 //!     jwks_ttl: Duration::from_secs(300),
+//!     http_timeout: Duration::from_secs(10),
 //! }));
 //! let router = build_router(AppState::new(service, auth));
 //! # let _ = router;
