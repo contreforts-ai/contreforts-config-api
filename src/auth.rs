@@ -342,7 +342,7 @@ fn is_open(req: &Request) -> bool {
     // matching the suffix keeps this correct regardless of where -- or whether -- this router
     // ends up nested, without hardcoding that prefix a second time. This crate mounts exactly
     // one path ending this way, so the suffix is unambiguous.
-    *method == Method::POST && req.uri().path().ends_with("/graph/sparql/query")
+    *method == Method::POST && req.uri().path().ends_with(crate::routes::graph::SPARQL_QUERY_PATH)
 }
 
 /// Axum middleware: reject with [`AuthError`] unless [`is_open`], otherwise require and verify a
