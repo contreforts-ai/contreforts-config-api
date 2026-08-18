@@ -259,6 +259,7 @@ impl AuthVerifier {
         let decoding_key = DecodingKey::from_jwk(jwk).map_err(|_| AuthError::Invalid)?;
 
         let mut validation = Validation::new(algorithm);
+        validation.validate_nbf = true;
         validation.set_issuer(&[&self.config.issuer]);
         // `Validation`'s own default only requires "exp" -- a token missing "iss" or "sub"
         // outright (not merely mismatched) otherwise passes issuer/subject checks silently,
