@@ -70,6 +70,12 @@ pub struct AuthConfig {
     /// miss (see [`AuthVerifier::verify`]) always forces an immediate refetch regardless of
     /// this, so a key rollover on the issuer's side is never blocked on this TTL.
     pub jwks_ttl: Duration,
+    /// How long a single JWKS fetch may take before it is treated as unavailable. Bounds an
+    /// unresponsive issuer's endpoint from tying up an outbound connection indefinitely --
+    /// notably relevant because AuthVerifier::verify's kid-miss path lets an unauthenticated
+    /// caller trigger a fetch with nothing more than an unrecognized kid in an otherwise
+    /// unverified token.
+    pub http_timeout: Duration,
 }
 
 impl AuthConfig {
@@ -480,6 +486,31 @@ QQNbfLU1Z3V7gWtkCOxNrgg=\n\
             Arc::ptr_eq(&first, &second),
             "a cache hit should hand back the same Arc, not a deep clone"
         );
+    }
+
+    #[tokio::test]
+    async fn jwks_fetch_times_out_instead_of_hanging_forever() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Accept the connection but never write a response back -- simulates an unresponsive
+        // JWKS endpoint, the scenario an attacker-forced refetch (verify()'s kid-miss path) can
+        // hit with no valid signature required.
+        std::thread::spawn(move || {
+            let _ = listener.accept();
+            std::thread::sleep(Duration::from_secs(30));
+        });
+
+        let mut config = test_config();
+        config.jwks_url = format!("http://{addr}/jwks.json");
+        config.http_timeout = Duration::from_millis(200);
+        let verifier = AuthVerifier::new(config);
+
+        let token = mint(|_| {});
+        let result = tokio::time::timeout(Duration::from_secs(2), verifier.verify(&token)).await;
+        let err = result
+            .expect("verify should return within the outer 2s bound, not hang forever")
+            .expect_err("an unresponsive JWKS endpoint is rejected, not silently trusted");
+        assert!(matches!(err, AuthError::JwksUnavailable));
     }
 
     #[tokio::test]
