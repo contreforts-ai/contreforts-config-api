@@ -32,6 +32,7 @@
 
 use std::collections::HashSet;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::{
@@ -174,7 +175,7 @@ impl IntoResponse for AuthError {
 }
 
 struct CachedJwks {
-    set: JwkSet,
+    set: Arc<JwkSet>,
     fetched_at: Instant,
 }
 
@@ -204,19 +205,19 @@ impl AuthVerifier {
             config,
             http: reqwest::Client::new(),
             cache: RwLock::new(Some(CachedJwks {
-                set: jwks,
+                set: Arc::new(jwks),
                 fetched_at: Instant::now(),
             })),
         }
     }
 
-    async fn jwks(&self, force_refresh: bool) -> Result<JwkSet, AuthError> {
+    async fn jwks(&self, force_refresh: bool) -> Result<Arc<JwkSet>, AuthError> {
         if !force_refresh {
             let cached = self.cache.read().await;
             if let Some(cached) = cached.as_ref()
                 && cached.fetched_at.elapsed() < self.config.jwks_ttl
             {
-                return Ok(cached.set.clone());
+                return Ok(Arc::clone(&cached.set));
             }
         }
         let response = self
@@ -229,8 +230,9 @@ impl AuthVerifier {
             .json()
             .await
             .map_err(|_| AuthError::JwksUnavailable)?;
+        let set = Arc::new(set);
         *self.cache.write().await = Some(CachedJwks {
-            set: set.clone(),
+            set: Arc::clone(&set),
             fetched_at: Instant::now(),
         });
         Ok(set)
