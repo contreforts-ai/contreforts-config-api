@@ -470,6 +470,17 @@ QQNbfLU1Z3V7gWtkCOxNrgg=\n\
     }
 
     #[tokio::test]
+    async fn jwks_cache_hit_reuses_the_same_allocation_instead_of_cloning() {
+        let v = verifier();
+        let first = v.jwks(false).await.expect("cached jwks");
+        let second = v.jwks(false).await.expect("cached jwks again");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a cache hit should hand back the same Arc, not a deep clone"
+        );
+    }
+
+    #[tokio::test]
     async fn accepts_a_validly_signed_token_and_reads_its_subject_and_roles() {
         let token = mint(|_| {});
         let user = verifier()
