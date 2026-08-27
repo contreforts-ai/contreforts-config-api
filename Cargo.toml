@@ -20,7 +20,14 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-oxigraph = { workspace = true }
+# `default-features = false`, mirroring `contreforts-config`'s own oxigraph dependency
+# (contreforts-config#22): this crate's own direct oxigraph usage (`service.rs`, `worker.rs`) is
+# `SparqlEvaluator`/`RdfFormat`/model types only -- never `Store::open` -- so it needs none of
+# oxigraph's default `rocksdb` feature. This does not make this crate RocksDB-free overall: the
+# `contreforts-kg` dependency below still opens real, persistent per-instance KG stores via
+# `GraphStore::open_for_instance`, and that is load-bearing production functionality, not a
+# gratuitous default -- removing it is a separate, materially bigger decision than this one.
+oxigraph = { version = "0.5", default-features = false }
 # contreforts-config-api#61: bearer-JWT verification (src/auth.rs) for every mutating route --
 # `jsonwebtoken` because it has a JWK/JWKS module (RFC 7517) that decodes a fetched JWKS straight
 # into a `DecodingKey`, so this crate never has to touch raw RSA/EC key material itself. Plain
@@ -63,7 +70,14 @@ contreforts-core = { workspace = true }
 # reached only through `contreforts-config`, and `contreforts-kg`'s `config_graph` shim stays
 # deleted. What the new route needs is the KG *data* store: `GraphStore::open_for_instance` /
 # `wipe` and `SyncOrchestrator::pull_all`, both of which had no caller outside tests until it.
-contreforts-config = { workspace = true }
+contreforts-config = { workspace = true, features = ["legacy-combined-store-migration"] }
+# The feature above is what keeps `migrate_config_graph_if_needed` (called from `src/server.rs`)
+# compiling now that `contreforts-config` no longer ships oxigraph's RocksDB backend by default
+# (contreforts-config#22) -- that migration still needs to read the *old*, RocksDB-backed
+# combined store, so this crate (the composition root that actually runs the migration) opts
+# back into it explicitly. This crate's own `oxigraph = { workspace = true }` dependency below
+# already carries the same native dependency for other reasons, so this is not a net-new cost
+# here.
 # contreforts/contreforts-workspace#20 criterion 2, decided 2026-08-11: "a route in
 # contreforts-config-api as the single implementation, plus a thin CLI client that calls it".
 # `src/routes/knowledge_base_data.rs` is the only module in this crate that touches this
