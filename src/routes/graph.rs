@@ -58,9 +58,14 @@ use crate::dto::{SparqlQueryRequest, SparqlQueryResponse, SparqlUpdateRequest};
 use crate::error::ApiError;
 use crate::state::AppState;
 
+/// This route's own path, exported so `auth.rs`'s `is_open` can exempt it by the same name this
+/// module registers it under, rather than a second independent string literal that could drift
+/// from this one with no compiler signal.
+pub const SPARQL_QUERY_PATH: &str = "/graph/sparql/query";
+
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/graph/sparql/query", post(query))
+        .route(SPARQL_QUERY_PATH, post(query))
         .route("/graph/sparql/update", post(update))
 }
 

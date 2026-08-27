@@ -22,21 +22,129 @@
 //! flagged in the task report for a2 rather than treated as the only possible shape.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{
     Router,
     body::Body,
     http::{Method, Request, StatusCode},
 };
+use jsonwebtoken::jwk::{
+    AlgorithmParameters, CommonParameters, Jwk, JwkSet, KeyAlgorithm, PublicKeyUse,
+    RSAKeyParameters, RSAKeyType,
+};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tower::ServiceExt;
 
 use contreforts_config::ConfigStore;
 use contreforts_config_api::{
-    AppState, ConfigEvent, ConfigService, build_connector_validator, build_router,
-    service::DEFAULT_READ_CONCURRENCY, spawn_writer,
+    AppState, AuthConfig, AuthVerifier, ConfigEvent, ConfigService, build_connector_validator,
+    build_router, service::DEFAULT_READ_CONCURRENCY, spawn_writer,
 };
+
+/// contreforts-config-api#61: a throwaway 2048-bit RSA keypair, generated once with `openssl
+/// genrsa` for this test harness only -- never used for anything but signing tokens
+/// [`mint_test_token`] mints and this same file's [`test_auth_verifier`] immediately verifies.
+/// Deliberately duplicated from (not shared with) `src/auth.rs`'s own unit-test fixtures: the
+/// two suites verify the wiring at different layers (the middleware's own logic there, the real
+/// router here) and neither should have to compile the other's `#[cfg(test)]` module to run.
+const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCibbyIIJ1VQKPZ\n\
+7nv+c2jrx/EROg+/r4zZQlK3QOtDPF+k2Ng1QGuhB1w+1to9CwDi6sMLqwmfpsGF\n\
+CNtQHJ2FZVtZnV6PAEQowYFrIQmg7/jnQwp0rQTLiokvU9YM49JXv1XG/tx46LWa\n\
+AUqcCcJ/0OuvTQSko8kx52NBAjX8aFWFSMF6aBA4v4j4OMVTgT7LzvSbacq3QrL6\n\
+zQVf4k+YALCWPWnlpAbTr8jiRwkdUJX6ruta+pSHQlwRSKbzRMR0xPZmvh549jLo\n\
+rHEr6y6hL3zDrYzXBU+kX0MSSQXLjsROMlbe3Lx4Nt9kENmvRX5Dn3ZbsKjaqJDd\n\
+9ekh9ArhAgMBAAECggEAECxwpDZpLDLETgBJAPiBd07gsngvVsU2d3C690vj0T1b\n\
+Ablk6AKK5Q0sUoaG0yK8GxxIwSnuCqNqbCKKYgMDbWO/EaCRqJgccVl5V09CG/Ah\n\
+PvfmO+F5k4HvMJL+wqhRytJ+ylKY5gI4CQZ9ZSW0pBEL0tgOsQ0tDMbPU4sSkJgz\n\
+XU+qqZHn11cMas1kew2PdmT5o55BCLzwZMX7mPCCnp5BkS1V4loPbwMv7dadL88i\n\
+NWyqJ0EMrh7XaANmvGjQ1P0lSc1iKywphdY9UbqPeMVgKlUppn2MzI21p5aQ1RjP\n\
+RLh7MmpgHwdheHA6F3CZTJEIci+XkdlLZyefYWrOtQKBgQDURSdjczwurLDkqB6z\n\
+6U1rGi9W7fey32ar/O64THgPW/U39SWwkt6nxtys2Jl4KkhAGUpalF5VEuuqDeZ9\n\
+7QNoDKf1wSHl9arH+CJlGPtBQPZ9BJmnZSDMlxhk3ne4yBJRpUTXDBhrNvyAWNN9\n\
+M7rObeULWkV7M1BMxe3sJq+qZQKBgQDD5AJWiSebybXRG9OZ7MFxmlzvTM8H7R9t\n\
+f8LYf96pSQtbJrEKACqPx5waSALylYRlqvyk8Vy6goJlSV23stye5ecSNDsotgtR\n\
+wSZekwF0cFePoYZ3QPxNigZ+ltLN8Z8XsiqNkUBRycPjp9C5f5Co8ZPk+GoAUR1Q\n\
+cXkJHJC4zQKBgQDFh5zBxOhKHtV10qTPktlCQ1muMUABKjbm8TZMNoy67j3hVrU9\n\
+/U5JHpsYFW+rDN2zGFXCuLKXxEWdN9Y3dKlo1+4smQ6sadIEx/lpzrdw370AVZmO\n\
+1mKRQEGpDASo5TV22K6Y116Z1s9duEsGBW9ezZEI4XYq0XN2HfHrgYySqQKBgHX/\n\
+QZ1IzvAbqAbHAUZmA/xfZH3NQaRfpJ+75u2s0L4ePtXwT5JbmUe0kIaQPB5ODEuF\n\
+nNvqe9XpSYyjje1as2SPzgn8JmqWhekANRGg8a5nAYeGX84z+gbnDpRwW5ksY43N\n\
+h65xAVKC/BmE+8jRW504r8KsFIYOVl8fiy3+4/o9AoGAdsyInzQY4I/b3ycRWZK9\n\
+C6XL4B/U3QhBKzrbkzVJYEMS0lZ/sV3427jfGWkcoR37fgRnwuGkWxjuREcWMB/I\n\
+byMq4L0RBRj5wygIz/T+6HEpyuG1X+L1ZTaVsYvKKQUYrPLYyGxRUlk272lhcGMH\n\
+QQNbfLU1Z3V7gWtkCOxNrgg=\n\
+-----END PRIVATE KEY-----\n";
+
+const TEST_N: &str = "om28iCCdVUCj2e57_nNo68fxEToPv6-M2UJSt0DrQzxfpNjYNUBroQdcPtbaPQsA4urDC6sJn6bBhQjbUBydhWVbWZ1ejwBEKMGBayEJoO_450MKdK0Ey4qJL1PWDOPSV79Vxv7ceOi1mgFKnAnCf9Drr00EpKPJMedjQQI1_GhVhUjBemgQOL-I-DjFU4E-y870m2nKt0Ky-s0FX-JPmACwlj1p5aQG06_I4kcJHVCV-q7rWvqUh0JcEUim80TEdMT2Zr4eePYy6KxxK-suoS98w62M1wVPpF9DEkkFy47ETjJW3ty8eDbfZBDZr0V-Q592W7Co2qiQ3fXpIfQK4Q";
+const TEST_E: &str = "AQAB";
+
+/// The `kid` [`test_auth_verifier`]'s JWKS publishes -- also what [`mint_test_token`] puts in
+/// every token's header, so a test that wants an *unrecognised* `kid` has to build its own
+/// request by hand rather than go through this helper (see `tests/authentication.rs`).
+pub const TEST_KID: &str = "test-harness-key-1";
+/// The `iss` [`test_auth_verifier`] requires -- and what every [`mint_test_token`] token carries.
+pub const TEST_ISSUER: &str = "https://issuer.test-harness.invalid/";
+/// The default subject/role [`request`]/[`request_with_headers`] mint a token for, on every call
+/// -- realistic enough (a caller with *some* role) for every existing test that predates
+/// contreforts-config-api#61 and never had a reason to pick a specific one.
+const DEFAULT_TEST_SUBJECT: &str = "test-harness";
+const DEFAULT_TEST_ROLES: &[&str] = &["operator"];
+
+/// Build the [`contreforts_config_api::AuthVerifier`] every [`harness`] uses: a static JWKS
+/// seeded with [`TEST_N`]/[`TEST_E`] under [`TEST_KID`], so verifying a [`mint_test_token`] token
+/// never touches the network (contreforts-config-api#61 -- the same reason `src/auth.rs`'s own
+/// unit tests use `AuthVerifier::with_static_jwks` rather than a live OIDC provider).
+pub fn test_auth_verifier() -> AuthVerifier {
+    let jwks = JwkSet {
+        keys: vec![Jwk {
+            common: CommonParameters {
+                key_id: Some(TEST_KID.to_string()),
+                key_algorithm: Some(KeyAlgorithm::RS256),
+                public_key_use: Some(PublicKeyUse::Signature),
+                ..Default::default()
+            },
+            algorithm: AlgorithmParameters::RSA(RSAKeyParameters {
+                key_type: RSAKeyType::RSA,
+                n: TEST_N.to_string(),
+                e: TEST_E.to_string(),
+            }),
+        }],
+    };
+    AuthVerifier::with_static_jwks(
+        AuthConfig {
+            issuer: TEST_ISSUER.to_string(),
+            jwks_url: "http://jwks.test-harness.invalid/unused".to_string(),
+            audience: None,
+            jwks_ttl: Duration::from_secs(3600),
+            http_timeout: Duration::from_secs(5),
+        },
+        jwks,
+    )
+}
+
+/// Mint a bearer token [`test_auth_verifier`] accepts, for `sub` asserting `roles`.
+pub fn mint_test_token(sub: &str, roles: &[&str]) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock is after the Unix epoch")
+        .as_secs();
+    let claims = json!({
+        "sub": sub,
+        "iss": TEST_ISSUER,
+        "exp": now + 3600,
+        "iat": now,
+        "roles": roles,
+    });
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some(TEST_KID.to_string());
+    let key = EncodingKey::from_rsa_pem(TEST_PRIVATE_KEY_PEM.as_bytes())
+        .expect("test harness RSA private key parses");
+    encode(&header, &claims, &key).expect("mint test harness token")
+}
 
 #[allow(dead_code)]
 pub struct TestHarness {
@@ -65,7 +173,8 @@ pub fn harness() -> TestHarness {
         DEFAULT_READ_CONCURRENCY,
         validator,
     ));
-    let state = AppState::new(service);
+    let auth = Arc::new(test_auth_verifier());
+    let state = AppState::new(service, auth);
     let router = build_router(state.clone());
     TestHarness {
         router,
@@ -102,7 +211,18 @@ pub async fn request_with_headers(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, axum::http::HeaderMap, Value) {
-    let mut builder = Request::builder().method(method).uri(uri);
+    // contreforts-config-api#61: every mutating route now requires a bearer token, so a helper
+    // meant to exercise ordinary application behaviour (not the auth gate itself, which
+    // `tests/authentication.rs` drives directly with hand-built requests) has to carry one on
+    // every call, GET included -- cheaper than threading an "is this a write" decision through
+    // every one of this crate's ~40 existing call sites for a header that a GET simply ignores.
+    let mut builder = Request::builder().method(method).uri(uri).header(
+        "authorization",
+        format!(
+            "Bearer {}",
+            mint_test_token(DEFAULT_TEST_SUBJECT, DEFAULT_TEST_ROLES)
+        ),
+    );
     let body = match body {
         Some(v) => {
             builder = builder.header("content-type", "application/json");

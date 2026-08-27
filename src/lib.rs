@@ -28,7 +28,8 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use contreforts_config_api::{AppState, ConfigService, build_connector_validator, build_router, spawn_writer};
+//! use std::time::Duration;
+//! use contreforts_config_api::{AppState, AuthConfig, AuthVerifier, ConfigService, build_connector_validator, build_router, spawn_writer};
 //! use contreforts_config_api::service::DEFAULT_READ_CONCURRENCY;
 //! use contreforts_config::ConfigStore;
 //!
@@ -46,7 +47,17 @@
 //!     DEFAULT_READ_CONCURRENCY,
 //!     validator,
 //! ));
-//! let router = build_router(AppState::new(service));
+//! // contreforts-config-api#61: every mutating route requires a bearer JWT verified against
+//! // this issuer/JWKS -- an embedder supplies whatever OIDC provider it already has, or reads
+//! // one from the environment via `AuthConfig::from_env()` the way `server::run` does.
+//! let auth = Arc::new(AuthVerifier::new(AuthConfig {
+//!     issuer: "https://issuer.example.com".to_string(),
+//!     jwks_url: "https://issuer.example.com/.well-known/jwks.json".to_string(),
+//!     audience: None,
+//!     jwks_ttl: Duration::from_secs(300),
+//!     http_timeout: Duration::from_secs(10),
+//! }));
+//! let router = build_router(AppState::new(service, auth));
 //! # let _ = router;
 //! # Ok(())
 //! # }
@@ -55,6 +66,7 @@
 //! Or run it standalone with [`server::run`] / the `contreforts-config-api`
 //! binary.
 
+pub mod auth;
 pub mod dto;
 pub mod error;
 pub mod events;
@@ -65,6 +77,7 @@ pub mod state;
 pub mod validator;
 pub mod worker;
 
+pub use auth::{AuthConfig, AuthError, AuthUser, AuthVerifier};
 pub use error::ApiError;
 pub use events::ConfigEvent;
 pub use server::{ApiServerConfig, run as run_config_api};
@@ -109,6 +122,11 @@ use tower_http::cors::{Any, CorsLayer};
 ///
 /// CORS comes from `WEBUI_ORIGIN` when set (comma-separated allow-list),
 /// otherwise `Any`.
+///
+/// contreforts-config-api#61: every route above except the `GET`s and `POST
+/// /graph/sparql/query` (a read despite its verb -- see [`auth`]'s own module doc) requires a
+/// valid bearer JWT, enforced by [`auth::auth_gate`], layered here rather than per-route so no
+/// future mutating route can be added and forget it.
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .merge(routes::health::routes())
@@ -131,6 +149,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::sparql_templates::routes())
         .merge(routes::graph::routes())
         .merge(routes::product_graph::routes())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::auth_gate,
+        ))
         .with_state(state);
 
     Router::new().nest("/api/v1", api).layer(cors_layer())
