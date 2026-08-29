@@ -20,14 +20,14 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-# `default-features = false`, mirroring `contreforts-config`'s own oxigraph dependency
-# (contreforts-config#22): this crate's own direct oxigraph usage (`service.rs`, `worker.rs`) is
-# `SparqlEvaluator`/`RdfFormat`/model types only -- never `Store::open` -- so it needs none of
-# oxigraph's default `rocksdb` feature. This does not make this crate RocksDB-free overall: the
-# `contreforts-kg` dependency below still opens real, persistent per-instance KG stores via
-# `GraphStore::open_for_instance`, and that is load-bearing production functionality, not a
-# gratuitous default -- removing it is a separate, materially bigger decision than this one.
-oxigraph = { version = "0.5", default-features = false }
+# `default-features = false` at the workspace root already keeps oxigraph's default `rocksdb`
+# feature off here: this crate's own direct oxigraph usage (`service.rs`, `worker.rs`) is
+# `SparqlEvaluator`/`RdfFormat`/model types only -- never `Store::open` -- so it needs none of it.
+# This does not make this crate RocksDB-free overall: the `contreforts-kg` dependency below still
+# opens real, persistent per-instance KG stores via `GraphStore::open_for_instance`, and that is
+# load-bearing production functionality, not a gratuitous default -- removing it is a separate,
+# materially bigger decision than this one.
+oxigraph = { workspace = true }
 # contreforts-config-api#61: bearer-JWT verification (src/auth.rs) for every mutating route --
 # `jsonwebtoken` because it has a JWK/JWKS module (RFC 7517) that decodes a fetched JWKS straight
 # into a `DecodingKey`, so this crate never has to touch raw RSA/EC key material itself. Plain
