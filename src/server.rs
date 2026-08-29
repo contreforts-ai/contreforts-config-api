@@ -10,7 +10,10 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tracing::info;
 
-use contreforts_config::{ConfigStore, ConfigStoreConfig, migrate_config_graph_if_needed};
+use contreforts_config::{
+    ConfigStore, ConfigStoreConfig, migrate_config_graph_if_needed,
+    migrate_rocksdb_datadir_if_needed,
+};
 use contreforts_core::GraphConfig;
 
 use crate::auth::{AuthConfig, AuthVerifier};
@@ -92,6 +95,16 @@ pub async fn run(config: ApiServerConfig) -> Result<()> {
 
     // MUST abort startup on Err (comment 8067): an incomplete or unverifiable copy of
     // hand-entered, non-regenerable configuration must never be served from.
+    //
+    // Runs before `migrate_config_graph_if_needed` below: this recovers `config_store`'s own
+    // prior on-disk format (RocksDB, before contreforts-config#22) at its own path -- the far
+    // more common case per its doc comment. Running it first means a store that already holds
+    // its own recovered `CONFIG_GRAPH` is correctly seen as populated by the combined-store
+    // migration below, instead of that migration copying a narrower CONFIG_GRAPH-only slice in
+    // first and masking the richer, still-unrecovered RocksDB datadir (which may also hold
+    // imported ontology graphs the combined store never had).
+    migrate_rocksdb_datadir_if_needed(&config_store)
+        .context("migrating the config store's own pre-existing RocksDB datadir")?;
     migrate_config_graph_if_needed(&config.graph_store_path, &config_store)
         .context("migrating the config graph out of the combined store")?;
     config_store
